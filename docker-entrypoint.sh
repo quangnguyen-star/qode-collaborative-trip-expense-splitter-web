@@ -13,6 +13,13 @@ else
   echo "No DATABASE_URL: starting without a database."
 fi
 
+# Signed session cookies need a key. Without SESSION_SECRET, generate one for this container and keep it
+# where the API and the QA mint (a separate process in the same container) both read it.
+SESSION_SECRET_FILE="${SESSION_SECRET_FILE:-/tmp/session-secret}"
+if [ -z "${SESSION_SECRET:-}" ] && [ ! -s "$SESSION_SECRET_FILE" ]; then
+  (umask 077 && head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$SESSION_SECRET_FILE")
+fi
+
 echo "Starting API on :${PORT:-5000}"
 cd /app/apps/api
 exec node dist/index.cjs

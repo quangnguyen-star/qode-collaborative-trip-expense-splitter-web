@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { db, members } from "@scaffold/db";
 import { eq } from "drizzle-orm";
@@ -14,8 +15,17 @@ declare module "express-serve-static-core" {
 const COOKIE_PREFIX = "trip_session_";
 const COOKIE_MAX_AGE_MS = 180 * 24 * 60 * 60 * 1000;
 
-function signingKey(): string {
-  const key = process.env.SESSION_SECRET;
+/** The key the container's entrypoint generates when it is started without SESSION_SECRET. */
+function generatedKey(): string | undefined {
+  try {
+    return readFileSync(process.env.SESSION_SECRET_FILE ?? "/tmp/session-secret", "utf8").trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function signingKey(): string {
+  const key = process.env.SESSION_SECRET || generatedKey();
   if (key) return key;
   if (process.env.NODE_ENV === "production") {
     throw new Error("SESSION_SECRET is not set: signed session cookies cannot be issued.");
@@ -38,10 +48,16 @@ export const cookieName = (tripId: string) => `${COOKIE_PREFIX}${tripId}`;
 export const randomToken = () => randomBytes(24).toString("base64url");
 export const newId = () => randomUUID();
 
-/** Sets the signed session cookie for a member and returns the secret hash to store on the member row. */
-export function startSession(res: Response, tripId: string, memberId: string) {
+/** Issues a member's signed cookie value and the secret hash to store on the member row. */
+export function issueSession(memberId: string) {
   const secret = randomToken();
   const payload = `${memberId}.${secret}`;
+  return { cookieValue: `${payload}.${sign(payload)}`, secretHash: hashSecret(secret) };
+}
+
+/** Sets the signed session cookie for a member and returns the secret hash to store on the member row. */
+export function startSession(res: Response, tripId: string, memberId: string) {
+  const { cookieValue, secretHash } = issueSession(memberId);
   const options: CookieOptions = {
     httpOnly: true,
     sameSite: "lax",
@@ -49,8 +65,8 @@ export function startSession(res: Response, tripId: string, memberId: string) {
     path: "/",
     maxAge: COOKIE_MAX_AGE_MS,
   };
-  res.cookie(cookieName(tripId), `${payload}.${sign(payload)}`, options);
-  return hashSecret(secret);
+  res.cookie(cookieName(tripId), cookieValue, options);
+  return secretHash;
 }
 
 export function clearSession(res: Response, tripId: string) {
