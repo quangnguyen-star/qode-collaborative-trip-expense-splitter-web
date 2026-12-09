@@ -1,0 +1,1500 @@
+{
+  "schema_version": "1.1.0",
+  "run_id": "multi-currency",
+  "config": {
+    "base_url": "http://localhost:5000",
+    "parallelism": 1,
+    "video": "fail",
+    "default_timeout_ms": 15000
+  },
+  "namespace": {
+    "run_id": "multi-currency",
+    "email": "qa+multi-currency@gomu.ai",
+    "tag": "QA RUN multi-currency"
+  },
+  "scenarios": [
+    {
+      "name": "The organizer sets the base currency and cannot change it once expenses exist",
+      "tags": [
+        "CTE-18",
+        "AC-1",
+        "AC-1.1"
+      ],
+      "session": true,
+      "setup": [
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the trip the expense goes into",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}",
+          "capture": {
+            "trip_info": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "build the expense request",
+          "from_capture": "trip_info",
+          "expr": "{description: \"Base cost {{run_id}}\", amountCents: 1000, paidBy: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", splitMode: \"equal\", shares: [{memberId: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", shareCents: 0}, {memberId: \"{{secret:QA_SEED_GUEST_MEMBER_ID}}\", shareCents: 0}]}",
+          "capture": {
+            "expense_body": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "log the Base cost expense",
+          "method": "POST",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "body_capture": "expense_body",
+          "status": 201
+        }
+      ],
+      "steps": [
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the organizer sets the trip's base currency",
+          "method": "PATCH",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}",
+          "body": {
+            "currency": "USD"
+          },
+          "capture": {
+            "base": "$.trip.currency"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the base currency is USD",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "base",
+            "value": "USD"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "changing the currency with expenses is refused",
+          "method": "PATCH",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}",
+          "body": {
+            "currency": "EUR"
+          },
+          "status": 409,
+          "capture": {
+            "refusal": "$.error"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the refusal says the trip has expenses",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "refusal",
+            "value": "has_expenses"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the trip back",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}",
+          "capture": {
+            "after": "$.trip.currency"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the base currency is unchanged",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "after",
+            "value": "USD"
+          }
+        }
+      ]
+    },
+    {
+      "name": "A member adds an expense in another currency with an explicit rate",
+      "tags": [
+        "CTE-18",
+        "AC-1",
+        "AC-1.2",
+        "AC-2",
+        "AC-7"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the trip the expense goes into",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}",
+          "capture": {
+            "trip_info": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "build the expense request",
+          "from_capture": "trip_info",
+          "expr": "{description: \"Hotel EUR {{run_id}}\", currency: \"EUR\", fxRate: \"1.1\", amountCents: 5000, paidBy: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", splitMode: \"equal\", shares: [{memberId: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", shareCents: 0}, {memberId: \"{{secret:QA_SEED_GUEST_MEMBER_ID}}\", shareCents: 0}]}",
+          "capture": {
+            "expense_body": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "log the Hotel EUR expense",
+          "method": "POST",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "body_capture": "expense_body",
+          "status": 201
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the expenses back",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "capture": {
+            "expenses": "$.expenses"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "read the originalAmountCents of the expense",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.description == \"Hotel EUR {{run_id}}\")][0].originalAmountCents",
+          "capture": {
+            "orig": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "read the amountCents of the expense",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.description == \"Hotel EUR {{run_id}}\")][0].amountCents",
+          "capture": {
+            "converted": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "read the currency of the expense",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.description == \"Hotel EUR {{run_id}}\")][0].currency",
+          "capture": {
+            "cur": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "read the fxRate of the expense",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.description == \"Hotel EUR {{run_id}}\")][0].fxRate",
+          "capture": {
+            "rate": "$"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the original amount is kept in EUR cents",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "orig",
+            "value": "5000"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the converted base amount is stored",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "converted",
+            "value": "5500"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the expense currency is EUR",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "cur",
+            "value": "EUR"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the rate is the one entered",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "rate",
+            "value": "1.1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "The saved exchange rate does not change when the expense is edited",
+      "tags": [
+        "CTE-18",
+        "AC-1",
+        "AC-1.3"
+      ],
+      "session": true,
+      "setup": [
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the trip the expense goes into",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}",
+          "capture": {
+            "trip_info": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "build the expense request",
+          "from_capture": "trip_info",
+          "expr": "{description: \"Train EUR {{run_id}}\", currency: \"EUR\", fxRate: \"1.1\", amountCents: 5000, paidBy: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", splitMode: \"equal\", shares: [{memberId: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", shareCents: 0}, {memberId: \"{{secret:QA_SEED_GUEST_MEMBER_ID}}\", shareCents: 0}]}",
+          "capture": {
+            "expense_body": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "log the Train EUR expense",
+          "method": "POST",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "body_capture": "expense_body",
+          "status": 201
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the expenses",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "capture": {
+            "expenses": "$.expenses"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "read the id of the expense",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.description == \"Train EUR {{run_id}}\")][0].id",
+          "capture": {
+            "expense_id": "$"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "edit the original amount without sending a rate",
+          "method": "PATCH",
+          "api_path": "/api/expenses/{{expense_id}}",
+          "body": {
+            "amountCents": 8000
+          },
+          "capture": {
+            "patched_rate": "$.expense.fxRate"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the expenses back",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "capture": {
+            "expenses": "$.expenses"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "read the fxRate of the expense",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.description == \"Train EUR {{run_id}}\")][0].fxRate",
+          "capture": {
+            "rate": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "read the originalAmountCents of the expense",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.description == \"Train EUR {{run_id}}\")][0].originalAmountCents",
+          "capture": {
+            "orig": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "read the amountCents of the expense",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.description == \"Train EUR {{run_id}}\")][0].amountCents",
+          "capture": {
+            "converted": "$"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the rate is still the saved one",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "rate",
+            "value": "1.1"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the new original amount is stored",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "orig",
+            "value": "8000"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the base amount follows the saved rate",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "converted",
+            "value": "8800"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Balances and settle-up stay exact in the base currency",
+      "tags": [
+        "CTE-18",
+        "AC-3",
+        "AC-4"
+      ],
+      "session": true,
+      "setup": [
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the trip the expense goes into",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}",
+          "capture": {
+            "trip_info": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "build the expense request",
+          "from_capture": "trip_info",
+          "expr": "{description: \"Dinner EUR {{run_id}}\", currency: \"EUR\", fxRate: \"1.0833\", amountCents: 3333, paidBy: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", splitMode: \"exact\", shares: [{memberId: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", shareCents: 1111}, {memberId: \"{{secret:QA_SEED_GUEST_MEMBER_ID}}\", shareCents: 2222}]}",
+          "capture": {
+            "expense_body": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "log the Dinner EUR expense",
+          "method": "POST",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "body_capture": "expense_body",
+          "status": 201
+        }
+      ],
+      "steps": [
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the expenses",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "capture": {
+            "expenses": "$.expenses"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "read the amountCents of the expense",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.description == \"Dinner EUR {{run_id}}\")][0].amountCents",
+          "capture": {
+            "converted": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "sum the base-currency shares",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.description == \"Dinner EUR {{run_id}}\")][0].shares | map(.shareCents) | add",
+          "capture": {
+            "share_sum": "$"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the 33.33 EUR dinner converts to 3611 base cents",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "converted",
+            "value": "3611"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the shares add up to the base amount, no drift",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "share_sum",
+            "value": "3611"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the balances",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/balances",
+          "capture": {
+            "net": "$.net"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "sum every member's net",
+          "from_capture": "net",
+          "expr": "[.[]] | add",
+          "capture": {
+            "net_sum": "$"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the balances net to zero",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "net_sum",
+            "value": "0"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the guest pays the organizer their share",
+          "method": "POST",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/payments",
+          "body": {
+            "fromMember": "{{secret:QA_SEED_GUEST_MEMBER_ID}}",
+            "toMember": "{{secret:QA_SEED_OWNER_MEMBER_ID}}",
+            "amountCents": 2407
+          },
+          "status": 201
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the balances again",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/balances",
+          "capture": {
+            "net2": "$.net"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "sum every member's net after paying",
+          "from_capture": "net2",
+          "expr": "[.[]] | add",
+          "capture": {
+            "net_sum2": "$"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the balances still net to zero",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "net_sum2",
+            "value": "0"
+          }
+        }
+      ]
+    },
+    {
+      "name": "A member accepts the table rate when adding an expense in another currency",
+      "tags": [
+        "CTE-19",
+        "AC-1",
+        "AC-1.2"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the expenses page",
+          "url": "/trips/{{secret:QA_SEED_TRIP_ID}}/expenses"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "describe the expense",
+          "target": {
+            "by": "testid",
+            "name": "expense-description"
+          },
+          "value": "Cab EUR {{run_id}}"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "enter the amount",
+          "target": {
+            "by": "testid",
+            "name": "expense-amount"
+          },
+          "value": "50.00"
+        },
+        {
+          "kind": "action",
+          "op": "select",
+          "intent": "pick EUR",
+          "target": {
+            "by": "testid",
+            "name": "expense-currency"
+          },
+          "value": "EUR"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the rate field holds the table rate",
+          "expected": {
+            "kind": "value_equals",
+            "target": {
+              "by": "testid",
+              "name": "expense-rate"
+            },
+            "value": "1.086957"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "save the expense",
+          "target": {
+            "by": "testid",
+            "name": "expense-submit"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the expense is listed",
+          "expected": {
+            "kind": "text_present",
+            "text": "Cab EUR {{run_id}}"
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the expenses back",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "capture": {
+            "expenses": "$.expenses"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "read the fxRate of the expense",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.description == \"Cab EUR {{run_id}}\")][0].fxRate",
+          "capture": {
+            "rate": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "read the currency of the expense",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.description == \"Cab EUR {{run_id}}\")][0].currency",
+          "capture": {
+            "cur": "$"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the table rate was saved",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "rate",
+            "value": "1.086957"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the expense is in EUR",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "cur",
+            "value": "EUR"
+          }
+        }
+      ]
+    },
+    {
+      "name": "An expense row shows the original and the converted amount",
+      "tags": [
+        "CTE-19",
+        "AC-2"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the expenses page",
+          "url": "/trips/{{secret:QA_SEED_TRIP_ID}}/expenses"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "describe the expense",
+          "target": {
+            "by": "testid",
+            "name": "expense-description"
+          },
+          "value": "Museum EUR {{run_id}}"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "enter the amount",
+          "target": {
+            "by": "testid",
+            "name": "expense-amount"
+          },
+          "value": "51.23"
+        },
+        {
+          "kind": "action",
+          "op": "select",
+          "intent": "pick EUR",
+          "target": {
+            "by": "testid",
+            "name": "expense-currency"
+          },
+          "value": "EUR"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "enter the rate by hand",
+          "target": {
+            "by": "testid",
+            "name": "expense-rate"
+          },
+          "value": "1.1234"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "save the expense",
+          "target": {
+            "by": "testid",
+            "name": "expense-submit"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the expense is listed",
+          "expected": {
+            "kind": "text_present",
+            "text": "Museum EUR {{run_id}}"
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the row shows the converted amount",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "$57.55",
+              "exact": false
+            }
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the row shows the original amount and rate",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "51.23 at 1.1234",
+              "exact": false
+            }
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the expenses back",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "capture": {
+            "expenses": "$.expenses"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "read the amountCents of the expense",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.description == \"Museum EUR {{run_id}}\")][0].amountCents",
+          "capture": {
+            "converted": "$"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the converted amount is stored",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "converted",
+            "value": "5755"
+          }
+        }
+      ]
+    },
+    {
+      "name": "The settle-up page shows balances in the trip currency",
+      "tags": [
+        "CTE-19",
+        "AC-3"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the trip the expense goes into",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}",
+          "capture": {
+            "trip_info": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "build the expense request",
+          "from_capture": "trip_info",
+          "expr": "{description: \"Lunch EUR {{run_id}}\", currency: \"EUR\", fxRate: \"1.1\", amountCents: 5000, paidBy: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", splitMode: \"equal\", shares: [{memberId: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", shareCents: 0}, {memberId: \"{{secret:QA_SEED_GUEST_MEMBER_ID}}\", shareCents: 0}]}",
+          "capture": {
+            "expense_body": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "log the Lunch EUR expense",
+          "method": "POST",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "body_capture": "expense_body",
+          "status": 201
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open settle up",
+          "url": "/trips/{{secret:QA_SEED_TRIP_ID}}/settle"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the page names the base currency",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "Balances and payments in USD, the trip currency."
+            }
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the balances table is shown",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "balances-table"
+            }
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the organizer's balance is shown",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "balance-amount-{{secret:QA_SEED_OWNER_MEMBER_ID}}"
+            }
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the balances",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/balances",
+          "capture": {
+            "net": "$.net"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "sum every member's net",
+          "from_capture": "net",
+          "expr": "[.[]] | add",
+          "capture": {
+            "net_sum": "$"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the balances net to zero",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "net_sum",
+            "value": "0"
+          }
+        }
+      ]
+    },
+    {
+      "name": "A member uploads a PDF receipt and it shows on the expense",
+      "tags": [
+        "CTE-19",
+        "CTE-17",
+        "AC-5",
+        "AC-5.3",
+        "AC-7"
+      ],
+      "session": true,
+      "setup": [
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the trip the expense goes into",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}",
+          "capture": {
+            "trip_info": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "build the expense request",
+          "from_capture": "trip_info",
+          "expr": "{description: \"Receipt add {{run_id}}\", amountCents: 1000, paidBy: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", splitMode: \"equal\", shares: [{memberId: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", shareCents: 0}, {memberId: \"{{secret:QA_SEED_GUEST_MEMBER_ID}}\", shareCents: 0}]}",
+          "capture": {
+            "expense_body": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "log the Receipt add expense",
+          "method": "POST",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "body_capture": "expense_body",
+          "status": 201
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the expenses",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "capture": {
+            "expenses": "$.expenses"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "read the id of the expense",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.description == \"Receipt add {{run_id}}\")][0].id",
+          "capture": {
+            "expense_id": "$"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the expenses page",
+          "url": "/trips/{{secret:QA_SEED_TRIP_ID}}/expenses"
+        },
+        {
+          "kind": "action",
+          "op": "upload",
+          "intent": "choose the receipt PDF",
+          "target": {
+            "by": "testid",
+            "name": "receipt-input-{{expense_id}}"
+          },
+          "file": "fixtures/receipt.pdf"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the receipt link is shown",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "receipt-view-{{expense_id}}"
+            }
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "download the receipt",
+          "method": "GET",
+          "api_path": "/api/expenses/{{expense_id}}/receipt"
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the expenses back",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "capture": {
+            "expenses": "$.expenses"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "the stored receipt name",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.id == \"{{expense_id}}\")][0].receipt.name // \"none\"",
+          "capture": {
+            "rname": "$"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the PDF is stored on the expense",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "rname",
+            "value": "receipt.pdf"
+          }
+        }
+      ]
+    },
+    {
+      "name": "A file that is not an image or PDF is refused with a message",
+      "tags": [
+        "CTE-19",
+        "CTE-17",
+        "AC-5.1"
+      ],
+      "session": true,
+      "setup": [
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the trip the expense goes into",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}",
+          "capture": {
+            "trip_info": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "build the expense request",
+          "from_capture": "trip_info",
+          "expr": "{description: \"Receipt bad {{run_id}}\", amountCents: 1000, paidBy: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", splitMode: \"equal\", shares: [{memberId: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", shareCents: 0}, {memberId: \"{{secret:QA_SEED_GUEST_MEMBER_ID}}\", shareCents: 0}]}",
+          "capture": {
+            "expense_body": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "log the Receipt bad expense",
+          "method": "POST",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "body_capture": "expense_body",
+          "status": 201
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the expenses",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "capture": {
+            "expenses": "$.expenses"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "read the id of the expense",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.description == \"Receipt bad {{run_id}}\")][0].id",
+          "capture": {
+            "expense_id": "$"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the expenses page",
+          "url": "/trips/{{secret:QA_SEED_TRIP_ID}}/expenses"
+        },
+        {
+          "kind": "action",
+          "op": "upload",
+          "intent": "choose a text file",
+          "target": {
+            "by": "testid",
+            "name": "receipt-input-{{expense_id}}"
+          },
+          "file": "fixtures/notes.txt"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the refusal message is shown",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "Receipts must be an image or a PDF."
+            }
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the expense still has no receipt",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "receipt-none-{{expense_id}}"
+            }
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the expenses back",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "capture": {
+            "expenses": "$.expenses"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "the stored receipt name",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.id == \"{{expense_id}}\")][0].receipt.name // \"none\"",
+          "capture": {
+            "rname": "$"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "nothing was stored",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "rname",
+            "value": "none"
+          }
+        }
+      ]
+    },
+    {
+      "name": "The organizer replaces a receipt",
+      "tags": [
+        "CTE-19",
+        "CTE-17",
+        "AC-6"
+      ],
+      "session": true,
+      "setup": [
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the trip the expense goes into",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}",
+          "capture": {
+            "trip_info": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "build the expense request",
+          "from_capture": "trip_info",
+          "expr": "{description: \"Receipt replace {{run_id}}\", amountCents: 1000, paidBy: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", splitMode: \"equal\", shares: [{memberId: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", shareCents: 0}, {memberId: \"{{secret:QA_SEED_GUEST_MEMBER_ID}}\", shareCents: 0}]}",
+          "capture": {
+            "expense_body": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "log the Receipt replace expense",
+          "method": "POST",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "body_capture": "expense_body",
+          "status": 201
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the expenses",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "capture": {
+            "expenses": "$.expenses"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "read the id of the expense",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.description == \"Receipt replace {{run_id}}\")][0].id",
+          "capture": {
+            "expense_id": "$"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the expenses page",
+          "url": "/trips/{{secret:QA_SEED_TRIP_ID}}/expenses"
+        },
+        {
+          "kind": "action",
+          "op": "upload",
+          "intent": "add the first receipt",
+          "target": {
+            "by": "testid",
+            "name": "receipt-input-{{expense_id}}"
+          },
+          "file": "fixtures/receipt.pdf"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the receipt link is shown",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "receipt-view-{{expense_id}}"
+            }
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "action",
+          "op": "upload",
+          "intent": "replace it with a second PDF",
+          "target": {
+            "by": "testid",
+            "name": "receipt-input-{{expense_id}}"
+          },
+          "file": "fixtures/receipt-new.pdf"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the new file name is shown",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "text",
+              "name": "receipt-new.pdf",
+              "exact": false
+            }
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the expenses back",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "capture": {
+            "expenses": "$.expenses"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "the stored receipt name",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.id == \"{{expense_id}}\")][0].receipt.name // \"none\"",
+          "capture": {
+            "rname": "$"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the replacement is stored",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "rname",
+            "value": "receipt-new.pdf"
+          }
+        }
+      ]
+    },
+    {
+      "name": "The organizer deletes a receipt",
+      "tags": [
+        "CTE-19",
+        "CTE-17",
+        "AC-6"
+      ],
+      "session": true,
+      "setup": [
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the trip the expense goes into",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}",
+          "capture": {
+            "trip_info": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "build the expense request",
+          "from_capture": "trip_info",
+          "expr": "{description: \"Receipt delete {{run_id}}\", amountCents: 1000, paidBy: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", splitMode: \"equal\", shares: [{memberId: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", shareCents: 0}, {memberId: \"{{secret:QA_SEED_GUEST_MEMBER_ID}}\", shareCents: 0}]}",
+          "capture": {
+            "expense_body": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "log the Receipt delete expense",
+          "method": "POST",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "body_capture": "expense_body",
+          "status": 201
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the expenses",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "capture": {
+            "expenses": "$.expenses"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "read the id of the expense",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.description == \"Receipt delete {{run_id}}\")][0].id",
+          "capture": {
+            "expense_id": "$"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the expenses page",
+          "url": "/trips/{{secret:QA_SEED_TRIP_ID}}/expenses"
+        },
+        {
+          "kind": "action",
+          "op": "upload",
+          "intent": "add a receipt",
+          "target": {
+            "by": "testid",
+            "name": "receipt-input-{{expense_id}}"
+          },
+          "file": "fixtures/receipt.pdf"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the receipt link is shown",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "receipt-view-{{expense_id}}"
+            }
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "delete the receipt",
+          "target": {
+            "by": "testid",
+            "name": "receipt-delete-{{expense_id}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the expense shows no receipt",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "receipt-none-{{expense_id}}"
+            }
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the expenses back",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "capture": {
+            "expenses": "$.expenses"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "the stored receipt name",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.id == \"{{expense_id}}\")][0].receipt.name // \"none\"",
+          "capture": {
+            "rname": "$"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the receipt is gone",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "rname",
+            "value": "none"
+          }
+        }
+      ]
+    }
+  ],
+  "_untested": {
+    "AC-5.2": "a file over 5 MB cannot be a text fixture, and the web control refuses it before any request",
+    "AC-6 (non-owner member)": "a plain member needs a session of their own: QA_LOGIN_CMD mints only the organizer (its mint ignores the role) and the QA user is a member of no other trip, so the guest never signs in; the guest seen from the organizer has no screen of their own"
+  }
+}
