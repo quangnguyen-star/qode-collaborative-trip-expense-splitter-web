@@ -18,8 +18,13 @@ export default function ExpensesPage({ tripId }: { tripId: string }) {
   const trip = useTrip(tripId);
   const expenses = useQuery({
     queryKey: ["expenses", tripId],
-    queryFn: () =>
-      request<ExpenseWithPermission[]>("GET", `/api/trips/${tripId}/expenses`),
+    queryFn: async () =>
+      (
+        await request<{ expenses: ExpenseWithPermission[] }>(
+          "GET",
+          `/api/trips/${tripId}/expenses`,
+        )
+      ).expenses,
   });
   const locked = trip.data?.trip.locked === true;
 

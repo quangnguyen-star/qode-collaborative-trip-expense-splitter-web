@@ -830,26 +830,31 @@
         {
           "kind": "action",
           "op": "api",
+          "intent": "read the trip the expense goes into",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}",
+          "capture": {
+            "trip_info": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "build the expense request",
+          "from_capture": "trip_info",
+          "expr": "{description: \"Dinner split {{run_id}}\", amountCents: 2000, paidBy: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", splitMode: \"exact\", shares: [{memberId: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", shareCents: 500}, {memberId: \"{{secret:QA_SEED_GUEST_MEMBER_ID}}\", shareCents: 1500}]}",
+          "capture": {
+            "expense_body": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
           "intent": "log an expense the guest owes part of",
           "method": "POST",
           "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
-          "body": {
-            "description": "Dinner split {{run_id}}",
-            "amountCents": 2000,
-            "paidBy": "{{secret:QA_SEED_OWNER_MEMBER_ID}}",
-            "splitMode": "exact",
-            "shares": [
-              {
-                "memberId": "{{secret:QA_SEED_OWNER_MEMBER_ID}}",
-                "shareCents": 500
-              },
-              {
-                "memberId": "{{secret:QA_SEED_GUEST_MEMBER_ID}}",
-                "shareCents": 1500
-              }
-            ]
-          },
-          "status": 201
+          "status": 201,
+          "body_capture": "expense_body"
         }
       ],
       "steps": [
@@ -971,29 +976,34 @@
         {
           "kind": "action",
           "op": "api",
+          "intent": "read the trip the expense goes into",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}",
+          "capture": {
+            "trip_info": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "build the expense request",
+          "from_capture": "trip_info",
+          "expr": "{description: \"Fuel {{run_id}}\", amountCents: 2000, paidBy: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", splitMode: \"exact\", shares: [{memberId: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", shareCents: 500}, {memberId: \"{{secret:QA_SEED_GUEST_MEMBER_ID}}\", shareCents: 1500}]}",
+          "capture": {
+            "expense_body": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
           "intent": "log an expense to edit",
           "method": "POST",
           "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
-          "body": {
-            "description": "Fuel {{run_id}}",
-            "amountCents": 2000,
-            "paidBy": "{{secret:QA_SEED_OWNER_MEMBER_ID}}",
-            "splitMode": "exact",
-            "shares": [
-              {
-                "memberId": "{{secret:QA_SEED_OWNER_MEMBER_ID}}",
-                "shareCents": 500
-              },
-              {
-                "memberId": "{{secret:QA_SEED_GUEST_MEMBER_ID}}",
-                "shareCents": 1500
-              }
-            ]
-          },
           "status": 201,
           "capture": {
             "expense_id": "$.expense.id"
-          }
+          },
+          "body_capture": "expense_body"
         }
       ],
       "steps": [
