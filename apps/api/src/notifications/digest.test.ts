@@ -83,6 +83,18 @@ describe.skipIf(!process.env.DATABASE_URL)("email digest", () => {
     expect(mailsFor(trip)).toHaveLength(1);
   });
 
+  it("a failed send does not start the cooldown", async () => {
+    const { trip, ann } = await setup();
+    const url = `/api/trips/${trip.id}/notifications/send-summary`;
+    await prefs(trip.id, ann.cookie, { email: "ann@example.test", dailySummary: false });
+    await event(trip.id, new Date(Date.now() + 1000));
+    setClock(() => new Date(Date.now() + 60_000));
+    mailer.failWith = new Error("smtp down");
+    expect((await request(app).post(url).set("Cookie", ann.cookie)).status).toBe(503);
+    mailer.failWith = null;
+    expect((await request(app).post(url).set("Cookie", ann.cookie)).body).toEqual({ sent: true, eventCount: 1 });
+  });
+
   it("returns 503 without a mailer", async () => {
     const { trip, ann } = await setup();
     setMailer(null);

@@ -8,7 +8,7 @@ import { eq } from "drizzle-orm";
 import { Router, type Request, type Response } from "express";
 import { requireMember } from "../auth";
 import { getMailer } from "./mailer";
-import { now, sendSummaryNow, throttled } from "./service";
+import { now, releaseThrottle, sendSummaryNow, throttled } from "./service";
 
 export { runDailyDigest, startDigestScheduler } from "./service";
 
@@ -50,6 +50,7 @@ notificationsRouter.post(
       const body: SendSummaryResponse = await sendSummaryNow(mailer, member, at);
       res.json(body);
     } catch (e) {
+      releaseThrottle(member.id);
       console.error(`send-summary failed for member ${member.id}: ${(e as Error).message}`);
       res.status(503).json({ error: "email_unavailable" });
     }

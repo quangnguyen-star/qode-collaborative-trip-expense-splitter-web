@@ -591,7 +591,7 @@
       ]
     },
     {
-      "name": "Send summary now reports that email is unavailable",
+      "name": "Send summary now throttles a second send within the cooldown",
       "tags": [
         "CTE-22",
         "CTE-23",
@@ -668,10 +668,10 @@
         {
           "kind": "action",
           "op": "api",
-          "intent": "send the summary through the API",
+          "intent": "send the summary again through the API within the cooldown",
           "method": "POST",
           "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/notifications/send-summary",
-          "status": 503,
+          "status": 429,
           "capture": {
             "refusal": "$.error"
           }
@@ -679,11 +679,11 @@
         {
           "kind": "assert",
           "op": "assert",
-          "intent": "the API refuses with email_unavailable",
+          "intent": "the API refuses with throttled",
           "expected": {
             "kind": "capture_equals",
             "capture_name": "refusal",
-            "value": "email_unavailable"
+            "value": "throttled"
           }
         }
       ]

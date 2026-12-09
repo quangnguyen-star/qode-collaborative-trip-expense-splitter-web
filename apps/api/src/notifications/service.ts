@@ -24,6 +24,11 @@ export function throttled(memberId: string, at: Date): boolean {
   return false;
 }
 
+/** Forgets a recorded attempt so a failed send does not throttle the retry. */
+export function releaseThrottle(memberId: string) {
+  lastManualSend.delete(memberId);
+}
+
 export function resetThrottle() {
   lastManualSend.clear();
 }
