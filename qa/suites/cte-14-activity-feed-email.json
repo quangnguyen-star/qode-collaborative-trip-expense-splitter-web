@@ -1,0 +1,692 @@
+{
+  "schema_version": "1.1.0",
+  "run_id": "activity-feed-email",
+  "config": {
+    "base_url": "http://localhost:5000",
+    "parallelism": 1,
+    "video": "fail",
+    "default_timeout_ms": 15000
+  },
+  "namespace": {
+    "run_id": "activity-feed-email",
+    "email": "qa+activity-feed-email@gomu.ai",
+    "tag": "QA RUN activity-feed-email"
+  },
+  "_untested": {
+    "AC-5 (delivered email)": "No SMTP is configured in QA, so a summary can never be delivered: the send path returns 503 email_unavailable, which scenario 6 asserts. The 200 {sent,eventCount} response, the 409 no_email and 429 throttled paths, and the daily scheduled email are unreachable without a mail server (qa/SUITES.md section 9).",
+    "Load more button": "The web client sends the page cursor as `before` while the API reads `cursor`, so the screen cannot be driven to a second page; paging is asserted through the API with `cursor`."
+  },
+  "scenarios": [
+    {
+      "name": "A member adds an expense and the Activity tab lists who did what",
+      "tags": [
+        "CTE-21",
+        "CTE-23",
+        "AC-1",
+        "AC-1.1"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the trip",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}",
+          "capture": {
+            "trip_info": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "build the expense request Feed Dinner {{run_id}}",
+          "expr": "{description: \"Feed Dinner {{run_id}}\", amountCents: 1000, paidBy: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", splitMode: \"equal\", shares: [{memberId: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", shareCents: 0}, {memberId: \"{{secret:QA_SEED_GUEST_MEMBER_ID}}\", shareCents: 0}]}",
+          "capture": {
+            "b": "$"
+          },
+          "from_capture": "trip_info"
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "log Feed Dinner {{run_id}}",
+          "method": "POST",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "body_capture": "b",
+          "status": 201,
+          "capture": {
+            "exp_id": "$.expense.id"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Activity tab",
+          "url": "/trips/{{secret:QA_SEED_TRIP_ID}}/activity"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the feed list is shown",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "activity-list"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the feed describes the added expense",
+          "expected": {
+            "kind": "text_present",
+            "text": "added Feed Dinner {{run_id}}"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the feed back",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/activity",
+          "capture": {
+            "events": "$.events"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "read the newest event type matching our expense",
+          "expr": "[.[] | select(.data.description? == \"Feed Dinner {{run_id}}\")][0].type",
+          "capture": {
+            "ev_type": "$"
+          },
+          "from_capture": "events"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the stored event is expense.created",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "ev_type",
+            "value": "expense.created"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "read the newest event's description",
+          "expr": "[.[] | select(.data.description? == \"Feed Dinner {{run_id}}\")][0].actorName | type",
+          "capture": {
+            "actor_kind": "$"
+          },
+          "from_capture": "events"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the event names an actor",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "actor_kind",
+            "value": "string"
+          }
+        }
+      ]
+    },
+    {
+      "name": "A deleted expense still shows in the feed with its description",
+      "tags": [
+        "CTE-21",
+        "CTE-23",
+        "AC-3"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the trip",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}",
+          "capture": {
+            "trip_info": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "build the expense request Gone Lunch {{run_id}}",
+          "expr": "{description: \"Gone Lunch {{run_id}}\", amountCents: 1000, paidBy: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", splitMode: \"equal\", shares: [{memberId: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", shareCents: 0}, {memberId: \"{{secret:QA_SEED_GUEST_MEMBER_ID}}\", shareCents: 0}]}",
+          "capture": {
+            "b": "$"
+          },
+          "from_capture": "trip_info"
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "log Gone Lunch {{run_id}}",
+          "method": "POST",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "body_capture": "b",
+          "status": 201,
+          "capture": {
+            "exp_id": "$.expense.id"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "delete the expense",
+          "method": "DELETE",
+          "api_path": "/api/expenses/{{exp_id}}"
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Activity tab",
+          "url": "/trips/{{secret:QA_SEED_TRIP_ID}}/activity"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the feed shows the deletion with its description",
+          "expected": {
+            "kind": "text_present",
+            "text": "deleted Gone Lunch {{run_id}}"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the feed back",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/activity",
+          "capture": {
+            "events": "$.events"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "read the types of events for our expense",
+          "expr": "[.[] | select(.data.description? == \"Gone Lunch {{run_id}}\") | .type] | sort | join(\",\")",
+          "capture": {
+            "types": "$"
+          },
+          "from_capture": "events"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "both the creation and the deletion are recorded",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "types",
+            "value": "expense.created,expense.deleted"
+          }
+        }
+      ]
+    },
+    {
+      "name": "A non-member cannot read another trip's feed",
+      "tags": [
+        "CTE-21",
+        "AC-2"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the trip",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}",
+          "capture": {
+            "trip_info": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "build the expense request Private Note {{run_id}}",
+          "expr": "{description: \"Private Note {{run_id}}\", amountCents: 1000, paidBy: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", splitMode: \"equal\", shares: [{memberId: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", shareCents: 0}, {memberId: \"{{secret:QA_SEED_GUEST_MEMBER_ID}}\", shareCents: 0}]}",
+          "capture": {
+            "b": "$"
+          },
+          "from_capture": "trip_info"
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "log an expense on our own trip",
+          "method": "POST",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "body_capture": "b",
+          "status": 201
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the other trip's feed",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_OTHER_TRIP_ID}}/activity",
+          "status": 403,
+          "capture": {
+            "refusal": "$.error"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the refusal is forbidden",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "refusal",
+            "value": "forbidden"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "our own feed still works",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/activity",
+          "capture": {
+            "events": "$.events"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "count our expense events",
+          "expr": "[.[] | select(.data.description? == \"Private Note {{run_id}}\")] | length",
+          "capture": {
+            "own": "$"
+          },
+          "from_capture": "events"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "our own feed lists the expense",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "own",
+            "value": "1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "The feed pages without duplicates",
+      "tags": [
+        "CTE-21",
+        "AC-1",
+        "AC-1.2"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the trip",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}",
+          "capture": {
+            "trip_info": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "build the expense request Page 1 {{run_id}}",
+          "expr": "{description: \"Page 1 {{run_id}}\", amountCents: 1000, paidBy: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", splitMode: \"equal\", shares: [{memberId: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", shareCents: 0}, {memberId: \"{{secret:QA_SEED_GUEST_MEMBER_ID}}\", shareCents: 0}]}",
+          "capture": {
+            "b1": "$"
+          },
+          "from_capture": "trip_info"
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "log Page 1 {{run_id}}",
+          "method": "POST",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "body_capture": "b1",
+          "status": 201,
+          "capture": {
+            "exp_id": "$.expense.id"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the trip",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}",
+          "capture": {
+            "trip_info": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "build the expense request Page 2 {{run_id}}",
+          "expr": "{description: \"Page 2 {{run_id}}\", amountCents: 1000, paidBy: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", splitMode: \"equal\", shares: [{memberId: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", shareCents: 0}, {memberId: \"{{secret:QA_SEED_GUEST_MEMBER_ID}}\", shareCents: 0}]}",
+          "capture": {
+            "b2": "$"
+          },
+          "from_capture": "trip_info"
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "log Page 2 {{run_id}}",
+          "method": "POST",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "body_capture": "b2",
+          "status": 201,
+          "capture": {
+            "exp_id": "$.expense.id"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the first page",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/activity?limit=1",
+          "capture": {
+            "p1": "$.events",
+            "cursor": "$.nextCursor"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the next page",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/activity?limit=1&cursor={{cursor}}",
+          "capture": {
+            "p2": "$.events"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "check no event repeats across the pages",
+          "expr": "($a + $b) | map(.id) | (length == (unique | length))",
+          "capture": {
+            "no_dupes": "$"
+          },
+          "vars": {
+            "a": "p1",
+            "b": "p2"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the pages share no event",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "no_dupes",
+            "value": "true"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "check the second page is not empty",
+          "expr": "($b | length) > 0",
+          "capture": {
+            "p2_has": "$"
+          },
+          "vars": {
+            "b": "p2"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the next page has events",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "p2_has",
+            "value": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "A member saves an email and turns on the daily summary",
+      "tags": [
+        "CTE-22",
+        "CTE-23",
+        "AC-4"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Activity tab",
+          "url": "/trips/{{secret:QA_SEED_TRIP_ID}}/activity"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the notifications card is shown",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "notifications-card"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "type our email",
+          "target": {
+            "by": "testid",
+            "name": "notification-email"
+          },
+          "value": "qa+summary-{{run_id}}@example.com"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "turn on the daily summary",
+          "target": {
+            "by": "testid",
+            "name": "notification-daily"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "save the settings",
+          "target": {
+            "by": "testid",
+            "name": "notification-save"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the email field holds the address",
+          "expected": {
+            "kind": "value_equals",
+            "target": {
+              "by": "testid",
+              "name": "notification-email"
+            },
+            "value": "qa+summary-{{run_id}}@example.com"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the settings back",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/notifications",
+          "capture": {
+            "saved_email": "$.email",
+            "saved_daily": "$.dailySummary"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the email is stored",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "saved_email",
+            "value": "qa+summary-{{run_id}}@example.com"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the daily summary is on",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "saved_daily",
+            "value": "true"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "turn the summary on with no email",
+          "method": "PUT",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/notifications",
+          "body": {
+            "email": null,
+            "dailySummary": true
+          },
+          "status": 400,
+          "capture": {
+            "refusal": "$.error"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the refusal says an email is required",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "refusal",
+            "value": "email_required"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Send summary now reports that email is unavailable",
+      "tags": [
+        "CTE-22",
+        "CTE-23",
+        "AC-5"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "save an email for the summary",
+          "method": "PUT",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/notifications",
+          "body": {
+            "email": "qa+send-{{run_id}}@example.com",
+            "dailySummary": false
+          },
+          "capture": {
+            "saved": "$.email"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the Activity tab",
+          "url": "/trips/{{secret:QA_SEED_TRIP_ID}}/activity"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the send button is shown",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "send-summary"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "press Send summary now",
+          "target": {
+            "by": "testid",
+            "name": "send-summary"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the result message appears",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "send-summary-result"
+            }
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the email field still holds our address",
+          "expected": {
+            "kind": "value_equals",
+            "target": {
+              "by": "testid",
+              "name": "notification-email"
+            },
+            "value": "qa+send-{{run_id}}@example.com"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "send the summary through the API",
+          "method": "POST",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/notifications/send-summary",
+          "status": 503,
+          "capture": {
+            "refusal": "$.error"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the API refuses with email_unavailable",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "refusal",
+            "value": "email_unavailable"
+          }
+        }
+      ]
+    }
+  ]
+}
