@@ -1,12 +1,133 @@
-import type { Health } from "@scaffold/shared";
+import type {
+  Balances,
+  CreateExpenseRequest,
+  CreateItemRequest,
+  CreatePaymentRequest,
+  CreateTripRequest,
+  CreateTripResponse,
+  Expense,
+  Health,
+  InviteInfo,
+  Item,
+  JoinTripRequest,
+  JoinTripResponse,
+  Payment,
+  VoteRequest,
+} from "@scaffold/shared";
+
+// Set VITE_API_MOCK=true to run the client against canned responses until the API lands.
+const MOCK = import.meta.env.VITE_API_MOCK === "true";
 
 async function toJson<T>(res: Response): Promise<T> {
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
   return (await res.json()) as T;
 }
 
+function send<T>(method: string, path: string, body?: unknown): Promise<T> {
+  return fetch(path, {
+    method,
+    credentials: "include",
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }).then((r) => toJson<T>(r));
+}
+
+const MOCK_TRIP_ID = "00000000-0000-4000-8000-000000000001";
+const MOCK_MEMBER_ID = "00000000-0000-4000-8000-000000000002";
+const MOCK_INVITE_CODE = "invite-code";
+const NOW = "2026-01-01T00:00:00.000Z";
+
+function mockTrip(name: string, currency: string) {
+  return {
+    trip: {
+      id: MOCK_TRIP_ID,
+      name,
+      destination: null,
+      startDate: null,
+      endDate: null,
+      currency,
+      inviteToken: MOCK_INVITE_CODE,
+      createdBy: MOCK_MEMBER_ID,
+      createdAt: NOW,
+    },
+    member: { id: MOCK_MEMBER_ID, tripId: MOCK_TRIP_ID, displayName: "You", role: "owner" as const, createdAt: NOW },
+  };
+}
+
+function mockItem(tripId: string, req: CreateItemRequest): Item {
+  return {
+    id: "00000000-0000-4000-8000-000000000003",
+    tripId,
+    kind: req.kind,
+    title: req.title,
+    notes: req.notes ?? null,
+    dayDate: req.dayDate ?? null,
+    position: 0,
+    status: "proposed",
+    createdBy: MOCK_MEMBER_ID,
+    createdAt: NOW,
+    links: [],
+    upCount: 0,
+    downCount: 0,
+    myVote: 0,
+  };
+}
+
+const live = {
+  health: () => fetch("/api/health").then((r) => toJson<Health>(r)),
+  createTrip: (req: CreateTripRequest) => send<CreateTripResponse>("POST", "/api/trips", req),
+  getInvite: (token: string) => send<InviteInfo>("GET", `/api/invites/${encodeURIComponent(token)}`),
+  joinTrip: (token: string, req: JoinTripRequest) =>
+    send<JoinTripResponse>("POST", `/api/invites/${encodeURIComponent(token)}/join`, req),
+  listItems: (tripId: string) => send<Item[]>("GET", `/api/trips/${tripId}/items`),
+  createItem: (tripId: string, req: CreateItemRequest) => send<Item>("POST", `/api/trips/${tripId}/items`, req),
+  vote: (tripId: string, itemId: string, req: VoteRequest) =>
+    send<Item>("POST", `/api/trips/${tripId}/items/${itemId}/vote`, req),
+  listExpenses: (tripId: string) => send<Expense[]>("GET", `/api/trips/${tripId}/expenses`),
+  createExpense: (tripId: string, req: CreateExpenseRequest) =>
+    send<Expense>("POST", `/api/trips/${tripId}/expenses`, req),
+  getBalances: (tripId: string) => send<Balances>("GET", `/api/trips/${tripId}/balances`),
+  createPayment: (tripId: string, req: CreatePaymentRequest) =>
+    send<Payment>("POST", `/api/trips/${tripId}/payments`, req),
+};
+
+const mock: typeof live = {
+  health: async () => ({ status: "ok" }),
+  createTrip: async (req) => mockTrip(req.name, req.currency),
+  getInvite: async () => ({ tripName: "Weekend away", memberCount: 1 }),
+  joinTrip: async (_token, req) => ({
+    ...mockTrip("Weekend away", "USD"),
+    member: { id: MOCK_MEMBER_ID, tripId: MOCK_TRIP_ID, displayName: req.displayName, role: "member", createdAt: NOW },
+  }),
+  listItems: async () => [],
+  createItem: async (tripId, req) => mockItem(tripId, req),
+  vote: async (tripId, _itemId, req) => ({
+    ...mockItem(tripId, { kind: "activity", title: "Mock item" }),
+    myVote: req.value,
+    upCount: req.value === 1 ? 1 : 0,
+    downCount: req.value === -1 ? 1 : 0,
+  }),
+  listExpenses: async () => [],
+  createExpense: async (tripId, req) => ({
+    id: "00000000-0000-4000-8000-000000000004",
+    tripId,
+    description: req.description,
+    amountCents: req.amountCents,
+    paidBy: req.paidBy,
+    splitMode: req.splitMode,
+    createdBy: req.paidBy,
+    createdAt: NOW,
+    shares: req.shares,
+  }),
+  getBalances: async () => ({ net: {}, transfers: [] }),
+  createPayment: async (tripId, req) => ({
+    ...req,
+    id: "00000000-0000-4000-8000-000000000005",
+    tripId,
+    createdAt: NOW,
+  }),
+};
+
 // Typed API client. Types come from @scaffold/shared, so a contract change
 // surfaces as a type error on both sides.
-export const api = {
-  health: () => fetch("/api/health").then((r) => toJson<Health>(r)),
-};
+export const api = MOCK ? mock : live;
