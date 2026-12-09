@@ -30,6 +30,7 @@ import {
   requireMember,
   sessionTripIds,
 } from "../auth";
+import { recordActivity } from "../activity/record";
 import { deleteObjectQuietly, receiptKeyOf } from "../storage";
 
 type MemberRow = typeof members.$inferSelect;
@@ -65,6 +66,13 @@ const toExpense = (
   shares: shares
     .filter((s) => s.expenseId === e.id)
     .map((s) => ({ memberId: s.memberId, shareCents: s.shareCents })),
+});
+
+const expenseData = (e: ExpenseRow, baseCurrency: string) => ({
+  description: e.description,
+  amountCents: e.amountCents,
+  currency: e.currency || baseCurrency,
+  originalAmountCents: e.originalAmountCents,
 });
 
 const toPayment = (p: PaymentRow): Payment => ({
@@ -292,6 +300,13 @@ expensesRouter.post(
         .insert(expenseShares)
         .values(shareRows)
         .returning();
+      await recordActivity(tx, {
+        tripId: actor.tripId,
+        actorId: actor.id,
+        actorName: actor.displayName,
+        type: "expense.created",
+        data: expenseData(row as ExpenseRow, baseCurrency),
+      });
       return toExpense(
         row as ExpenseRow,
         inserted,
@@ -434,6 +449,13 @@ expensesRouter.patch("/expenses/:eid", async (req: Request, res: Response) => {
         )
         .returning();
     }
+    await recordActivity(tx, {
+      tripId: expense.tripId,
+      actorId: actor.id,
+      actorName: actor.displayName,
+      type: "expense.updated",
+      data: expenseData(row as ExpenseRow, baseCurrency),
+    });
     return toExpense(
       row as ExpenseRow,
       shareRows,
@@ -448,7 +470,17 @@ expensesRouter.delete("/expenses/:eid", async (req: Request, res: Response) => {
   const ctx = await loadEditable(req, res);
   if (!ctx) return;
   const receiptKey = await receiptKeyOf(ctx.expense.id);
-  await db.delete(expenses).where(eq(expenses.id, ctx.expense.id));
+  const baseCurrency = await tripCurrency(ctx.expense.tripId);
+  await db.transaction(async (tx) => {
+    await tx.delete(expenses).where(eq(expenses.id, ctx.expense.id));
+    await recordActivity(tx, {
+      tripId: ctx.expense.tripId,
+      actorId: ctx.actor.id,
+      actorName: ctx.actor.displayName,
+      type: "expense.deleted",
+      data: expenseData(ctx.expense, baseCurrency),
+    });
+  });
   await deleteObjectQuietly(receiptKey);
   res.status(204).end();
 });
@@ -466,16 +498,31 @@ expensesRouter.post(
     if (!(await allBelongToTrip(actor.tripId, [fromMember, toMember]))) {
       return badRequest(res, "members must belong to the trip");
     }
-    const [row] = await db
-      .insert(payments)
-      .values({
-        id: newId(),
+    const names = await db
+      .select({ id: members.id, displayName: members.displayName })
+      .from(members)
+      .where(inArray(members.id, [fromMember, toMember]));
+    const nameOf = (id: string) => names.find((m) => m.id === id)?.displayName ?? "";
+    const row = await db.transaction(async (tx) => {
+      const [inserted] = await tx
+        .insert(payments)
+        .values({
+          id: newId(),
+          tripId: actor.tripId,
+          fromMember,
+          toMember,
+          amountCents,
+        })
+        .returning();
+      await recordActivity(tx, {
         tripId: actor.tripId,
-        fromMember,
-        toMember,
-        amountCents,
-      })
-      .returning();
+        actorId: actor.id,
+        actorName: actor.displayName,
+        type: "payment.created",
+        data: { fromName: nameOf(fromMember), toName: nameOf(toMember), amountCents },
+      });
+      return inserted;
+    });
     res.status(201).json({ payment: toPayment(row as PaymentRow) });
   },
 );

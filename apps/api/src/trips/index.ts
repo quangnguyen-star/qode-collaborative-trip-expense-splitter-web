@@ -10,6 +10,7 @@ import { db, expenses, members, trips } from "@scaffold/db";
 import { and, count, eq, inArray, isNull } from "drizzle-orm";
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
+import { recordActivity } from "../activity/record";
 import {
   clearSession,
   memberFromCookies,
@@ -192,11 +193,22 @@ tripsRouter.patch(
       return res.status(403).json({ error: "forbidden" });
     const parsed = LockTripRequestSchema.safeParse(req.body);
     if (!parsed.success) return badRequest(res, parsed.error.issues);
-    const [trip] = await db
-      .update(trips)
-      .set({ lockedAt: parsed.data.locked ? new Date() : null })
-      .where(eq(trips.id, actor.tripId))
-      .returning();
+    const [trip] = await db.transaction(async (tx) => {
+      const rows = await tx
+        .update(trips)
+        .set({ lockedAt: parsed.data.locked ? new Date() : null })
+        .where(eq(trips.id, actor.tripId))
+        .returning();
+      if (rows.length > 0)
+        await recordActivity(tx, {
+          tripId: actor.tripId,
+          actorId: actor.id,
+          actorName: actor.displayName,
+          type: parsed.data.locked ? "trip.locked" : "trip.unlocked",
+          data: {},
+        });
+      return rows;
+    });
     if (!trip) return notFound(res);
     res.json({ trip: toTrip(trip) });
   },
@@ -235,10 +247,19 @@ tripsRouter.delete(
       if ((row?.n ?? 0) <= 1)
         return res.status(409).json({ error: "owner_cannot_be_removed" });
     }
-    await db
-      .update(members)
-      .set({ removedAt: new Date() })
-      .where(eq(members.id, target.id));
+    await db.transaction(async (tx) => {
+      await tx
+        .update(members)
+        .set({ removedAt: new Date() })
+        .where(eq(members.id, target.id));
+      await recordActivity(tx, {
+        tripId: actor.tripId,
+        actorId: actor.id,
+        actorName: actor.displayName,
+        type: actor.id === target.id ? "member.left" : "member.removed",
+        data: { memberName: target.displayName },
+      });
+    });
     if (actor.id === target.id) clearSession(res, actor.tripId);
     res.status(204).end();
   },
@@ -270,16 +291,26 @@ tripsRouter.post(
     if (!trip) return notFound(res);
     const memberId = newId();
     const sessionSecretHash = startSession(res, trip.id, memberId);
-    const [member] = await db
-      .insert(members)
-      .values({
-        id: memberId,
+    const [member] = await db.transaction(async (tx) => {
+      const rows = await tx
+        .insert(members)
+        .values({
+          id: memberId,
+          tripId: trip.id,
+          displayName: parsed.data.displayName,
+          role: "member",
+          sessionSecretHash,
+        })
+        .returning();
+      await recordActivity(tx, {
         tripId: trip.id,
-        displayName: parsed.data.displayName,
-        role: "member",
-        sessionSecretHash,
-      })
-      .returning();
+        actorId: memberId,
+        actorName: parsed.data.displayName,
+        type: "member.joined",
+        data: { memberName: parsed.data.displayName },
+      });
+      return rows;
+    });
     const body: JoinTripResponse = {
       trip: toTrip(trip),
       member: toMember(member as MemberRow),

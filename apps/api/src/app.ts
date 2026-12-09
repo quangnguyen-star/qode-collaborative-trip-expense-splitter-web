@@ -6,6 +6,7 @@ import express from "express";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 import pinoHttp from "pino-http";
+import { activityRouter } from "./activity";
 import { expensesRouter } from "./expenses";
 import { receiptRouter } from "./expenses/receipt";
 import { itemsRouter } from "./items";
@@ -41,6 +42,7 @@ export function createApp() {
   app.use("/api", itemsRouter);
   app.use("/api", expensesRouter);
   app.use("/api", receiptRouter);
+  app.use("/api", activityRouter);
 
   // In production, serve the built web client from the same process.
   const clientDist = path.resolve(process.cwd(), "../web/dist");
