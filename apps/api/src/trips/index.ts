@@ -1,0 +1,149 @@
+import {
+  CreateTripRequestSchema,
+  JoinTripRequestSchema,
+  type CreateTripResponse,
+  type InviteInfo,
+  type JoinTripResponse,
+} from "@scaffold/shared";
+import { db, members, trips } from "@scaffold/db";
+import { and, count, eq, inArray } from "drizzle-orm";
+import { Router, type Request, type Response } from "express";
+import { z } from "zod";
+import { clearSession, memberFromCookies, newId, randomToken, requireMember, sessionTripIds, startSession } from "../auth";
+
+type TripRow = typeof trips.$inferSelect;
+type MemberRow = typeof members.$inferSelect;
+
+const UpdateTripRequestSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    destination: z.string().trim().max(120).nullable(),
+    startDate: z.string().date().nullable(),
+    endDate: z.string().date().nullable(),
+    currency: z.string().trim().length(3).transform((c) => c.toUpperCase()),
+  })
+  .partial()
+  .refine((v) => Object.keys(v).length > 0, { message: "no fields to update" });
+
+const toTrip = (t: TripRow) => ({ ...t, createdAt: t.createdAt.toISOString() });
+const toMember = (m: MemberRow) => ({
+  id: m.id,
+  tripId: m.tripId,
+  displayName: m.displayName,
+  role: m.role,
+  createdAt: m.createdAt.toISOString(),
+});
+
+const notFound = (res: Response) => res.status(404).json({ error: "not_found" });
+const badRequest = (res: Response, issues: unknown) => res.status(400).json({ error: "invalid_request", issues });
+
+export const tripsRouter = Router();
+
+tripsRouter.post("/trips", async (req: Request, res: Response) => {
+  const parsed = CreateTripRequestSchema.safeParse(req.body);
+  if (!parsed.success) return badRequest(res, parsed.error.issues);
+  const { name, currency, ownerName } = parsed.data;
+
+  const tripId = newId();
+  const memberId = newId();
+  const sessionSecretHash = startSession(res, tripId, memberId);
+  const result = await db.transaction(async (tx) => {
+    // created_by holds the owner's member id; members.trip_id references trips, so the trip goes first.
+    const [trip] = await tx
+      .insert(trips)
+      .values({ id: tripId, name, currency, inviteToken: randomToken(), createdBy: memberId })
+      .returning();
+    const [member] = await tx
+      .insert(members)
+      .values({ id: memberId, tripId, displayName: ownerName, role: "owner", sessionSecretHash })
+      .returning();
+    return { trip: trip as TripRow, member: member as MemberRow };
+  });
+  const body: CreateTripResponse = { trip: toTrip(result.trip), member: toMember(result.member) };
+  res.status(201).json(body);
+});
+
+tripsRouter.get("/trips", async (req: Request, res: Response) => {
+  const ids = sessionTripIds(req);
+  if (ids.length === 0) return res.status(401).json({ error: "unauthorized" });
+  const rows = await db.select().from(trips).where(inArray(trips.id, ids));
+  const mine = [];
+  for (const trip of rows) {
+    const member = await memberFromCookies(req, trip.id);
+    if (member) mine.push({ trip: toTrip(trip), member: toMember(member) });
+  }
+  res.json({ trips: mine });
+});
+
+tripsRouter.get("/trips/:id", requireMember(), async (req: Request, res: Response) => {
+  const member = req.member as MemberRow;
+  const [trip] = await db.select().from(trips).where(eq(trips.id, member.tripId));
+  if (!trip) return notFound(res);
+  const list = await db.select().from(members).where(eq(members.tripId, trip.id));
+  res.json({ trip: toTrip(trip), member: toMember(member), members: list.map(toMember) });
+});
+
+tripsRouter.patch("/trips/:id", requireMember(), async (req: Request, res: Response) => {
+  const parsed = UpdateTripRequestSchema.safeParse(req.body);
+  if (!parsed.success) return badRequest(res, parsed.error.issues);
+  const member = req.member as MemberRow;
+  const [trip] = await db.update(trips).set(parsed.data).where(eq(trips.id, member.tripId)).returning();
+  if (!trip) return notFound(res);
+  res.json({ trip: toTrip(trip) });
+});
+
+tripsRouter.post("/trips/:id/invite/rotate", requireMember(), async (req: Request, res: Response) => {
+  const member = req.member as MemberRow;
+  if (member.role !== "owner") return res.status(403).json({ error: "forbidden" });
+  const [trip] = await db
+    .update(trips)
+    .set({ inviteToken: randomToken() })
+    .where(eq(trips.id, member.tripId))
+    .returning();
+  if (!trip) return notFound(res);
+  res.json({ trip: toTrip(trip) });
+});
+
+tripsRouter.delete("/trips/:id/members/:mid", requireMember(), async (req: Request, res: Response) => {
+  const actor = req.member as MemberRow;
+  const mid = req.params.mid as string;
+  if (actor.role !== "owner" && actor.id !== mid) return res.status(403).json({ error: "forbidden" });
+  const [target] = await db
+    .select()
+    .from(members)
+    .where(and(eq(members.id, mid), eq(members.tripId, actor.tripId)));
+  if (!target) return notFound(res);
+  if (target.role === "owner") return res.status(409).json({ error: "owner_cannot_be_removed" });
+  try {
+    await db.delete(members).where(eq(members.id, target.id));
+  } catch (err) {
+    // 23503: the member still owns items or expenses that reference them.
+    if ((err as { code?: string }).code === "23503") return res.status(409).json({ error: "member_in_use" });
+    throw err;
+  }
+  if (actor.id === target.id) clearSession(res, actor.tripId);
+  res.status(204).end();
+});
+
+tripsRouter.get("/invites/:token", async (req: Request, res: Response) => {
+  const [trip] = await db.select().from(trips).where(eq(trips.inviteToken, req.params.token as string));
+  if (!trip) return notFound(res);
+  const [row] = await db.select({ n: count() }).from(members).where(eq(members.tripId, trip.id));
+  const body: InviteInfo = { tripName: trip.name, memberCount: row?.n ?? 0 };
+  res.json(body);
+});
+
+tripsRouter.post("/invites/:token/join", async (req: Request, res: Response) => {
+  const parsed = JoinTripRequestSchema.safeParse(req.body);
+  if (!parsed.success) return badRequest(res, parsed.error.issues);
+  const [trip] = await db.select().from(trips).where(eq(trips.inviteToken, req.params.token as string));
+  if (!trip) return notFound(res);
+  const memberId = newId();
+  const sessionSecretHash = startSession(res, trip.id, memberId);
+  const [member] = await db
+    .insert(members)
+    .values({ id: memberId, tripId: trip.id, displayName: parsed.data.displayName, role: "member", sessionSecretHash })
+    .returning();
+  const body: JoinTripResponse = { trip: toTrip(trip), member: toMember(member as MemberRow) };
+  res.status(201).json(body);
+});
