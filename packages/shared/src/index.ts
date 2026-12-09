@@ -6,3 +6,7 @@ import { z } from "zod";
  */
 export const HealthSchema = z.object({ status: z.string() });
 export type Health = z.infer<typeof HealthSchema>;
+
+export * from "./schemas/trips";
+export * from "./schemas/items";
+export * from "./schemas/expenses";
