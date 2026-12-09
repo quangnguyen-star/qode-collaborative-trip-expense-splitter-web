@@ -1,5 +1,5 @@
 import { createInsertSchema, createSelectSchema } from "drizzle-zod";
-import { integer, pgTable, primaryKey, smallint, text, timestamp, check } from "drizzle-orm/pg-core";
+import { bigint, integer, pgTable, primaryKey, smallint, text, timestamp, check } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
 // Schema is applied with `db:push` at startup; no migration files are committed.
@@ -71,6 +71,15 @@ export const expenses = pgTable(
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true }),
     updatedBy: text("updated_by").references(() => members.id),
+    // amountCents stays in the trip's base currency; these keep the original for display.
+    // Empty currency means the trip currency.
+    currency: text("currency").notNull().default(""),
+    originalAmountCents: integer("original_amount_cents"),
+    fxRateMicros: bigint("fx_rate_micros", { mode: "number" }).notNull().default(1000000),
+    receiptKey: text("receipt_key"),
+    receiptMime: text("receipt_mime"),
+    receiptName: text("receipt_name"),
+    receiptSize: integer("receipt_size"),
   },
   (t) => [check("expenses_amount_check", sql`${t.amountCents} > 0`)],
 );
@@ -83,6 +92,18 @@ export const expenseShares = pgTable(
     shareCents: integer("share_cents").notNull(),
   },
   (t) => [primaryKey({ columns: [t.expenseId, t.memberId] })],
+);
+
+// Reference rates: 1 unit of fromCurrency = rateMicros / 1e6 units of toCurrency.
+// Seed rows live in fx-seed.ts; a pair that is not in the table needs a manual rate.
+export const fxRates = pgTable(
+  "fx_rates",
+  {
+    fromCurrency: text("from_currency").notNull(),
+    toCurrency: text("to_currency").notNull(),
+    rateMicros: bigint("rate_micros", { mode: "number" }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.fromCurrency, t.toCurrency] })],
 );
 
 export const payments = pgTable("payments", {

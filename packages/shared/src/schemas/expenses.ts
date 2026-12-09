@@ -8,8 +8,26 @@ export const ExpenseShareInputSchema = z.object({
 });
 export type ExpenseShareInput = z.infer<typeof ExpenseShareInputSchema>;
 
+export const CurrencyCodeSchema = z.string().regex(/^[A-Z]{3}$/);
+
+// "1 unit of expense currency = X base units", up to 6 decimals.
+export const FxRateStringSchema = z
+  .string()
+  .regex(/^\d{1,9}(\.\d{1,6})?$/)
+  .refine((v) => Number(v) > 0, { message: "rate must be greater than 0" });
+
+export const ReceiptSchema = z.object({
+  name: z.string(),
+  mime: z.string(),
+  size: z.number().int().nonnegative(),
+});
+export type Receipt = z.infer<typeof ReceiptSchema>;
+
 export const CreateExpenseRequestSchema = z.object({
   description: z.string().trim().min(1).max(200),
+  currency: CurrencyCodeSchema.optional(),
+  fxRate: FxRateStringSchema.optional(),
+  // ORIGINAL amount in `currency` minor units (trip currency when currency is omitted).
   amountCents: z.number().int().positive(),
   paidBy: z.string().uuid(),
   splitMode: SplitModeSchema,
@@ -24,6 +42,11 @@ export const ExpenseSchema = z.object({
   amountCents: z.number().int().positive(),
   paidBy: z.string().uuid(),
   splitMode: SplitModeSchema,
+  currency: z.string(),
+  originalAmountCents: z.number().int().positive(),
+  fxRate: z.string(),
+  baseCurrency: z.string(),
+  receipt: ReceiptSchema.nullable(),
   createdBy: z.string().uuid(),
   createdAt: z.string(),
   shares: z.array(ExpenseShareInputSchema),

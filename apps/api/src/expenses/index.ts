@@ -8,6 +8,7 @@ import {
   type Balances,
   type ExpenseWithPermission,
   type Payment,
+  formatRate,
 } from "@scaffold/shared";
 import {
   db,
@@ -35,11 +36,20 @@ const toExpense = (
   e: ExpenseRow,
   shares: ShareRow[],
   canEdit: boolean,
+  baseCurrency: string,
 ): ExpenseWithPermission => ({
   id: e.id,
   tripId: e.tripId,
   description: e.description,
   amountCents: e.amountCents,
+  currency: e.currency || baseCurrency,
+  originalAmountCents: e.originalAmountCents ?? e.amountCents,
+  fxRate: formatRate(e.fxRateMicros),
+  baseCurrency,
+  receipt:
+    e.receiptName && e.receiptMime && e.receiptSize != null
+      ? { name: e.receiptName, mime: e.receiptMime, size: e.receiptSize }
+      : null,
   paidBy: e.paidBy,
   splitMode: e.splitMode,
   createdBy: e.createdBy,
@@ -90,6 +100,14 @@ async function isLocked(tripId: string) {
     .from(trips)
     .where(eq(trips.id, tripId));
   return trip?.lockedAt != null;
+}
+
+async function tripCurrency(tripId: string) {
+  const [trip] = await db
+    .select({ currency: trips.currency })
+    .from(trips)
+    .where(eq(trips.id, tripId));
+  return trip?.currency ?? "";
 }
 
 const canEditExpense = (actor: MemberRow, e: ExpenseRow, locked: boolean) =>
@@ -145,9 +163,12 @@ expensesRouter.get(
       .where(eq(expenses.tripId, actor.tripId));
     const shares = await sharesFor(rows.map((r) => r.id));
     const locked = await isLocked(actor.tripId);
+    const baseCurrency = await tripCurrency(actor.tripId);
     const list = rows
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-      .map((e) => toExpense(e, shares, canEditExpense(actor, e, locked)));
+      .map((e) =>
+        toExpense(e, shares, canEditExpense(actor, e, locked), baseCurrency),
+      );
     res.json({ expenses: list });
   },
 );
@@ -203,7 +224,12 @@ expensesRouter.post(
         .insert(expenseShares)
         .values(shareRows)
         .returning();
-      return toExpense(row as ExpenseRow, inserted, true);
+      return toExpense(
+        row as ExpenseRow,
+        inserted,
+        true,
+        await tripCurrency(actor.tripId),
+      );
     });
     res.status(201).json({ expense });
   },
@@ -297,7 +323,12 @@ expensesRouter.patch("/expenses/:eid", async (req: Request, res: Response) => {
         )
         .returning();
     }
-    return toExpense(row as ExpenseRow, shareRows, true);
+    return toExpense(
+      row as ExpenseRow,
+      shareRows,
+      true,
+      await tripCurrency(expense.tripId),
+    );
   });
   res.json({ expense: updated });
 });

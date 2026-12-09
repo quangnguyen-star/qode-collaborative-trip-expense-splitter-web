@@ -33,3 +33,5 @@ export const db = new Proxy({} as ReturnType<typeof drizzle<typeof schema>>, {
 export const getPool = () => (connect(), pool as Pool);
 
 export * from "./schema";
+export { FX_SEED_RATES } from "./fx-seed";
+export type { FxSeedRate } from "./fx-seed";
