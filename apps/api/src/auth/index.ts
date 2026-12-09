@@ -88,7 +88,7 @@ export async function memberFromCookies(req: Request, tripId: string): Promise<S
   const claim = readCookie(req.cookies?.[cookieName(tripId)]);
   if (!claim) return null;
   const [member] = await db.select().from(members).where(eq(members.id, claim.memberId));
-  if (!member || member.tripId !== tripId) return null;
+  if (!member || member.removedAt || member.tripId !== tripId) return null;
   return safeEqual(member.sessionSecretHash, hashSecret(claim.secret)) ? member : null;
 }
 

@@ -40,3 +40,6 @@ export type JoinTripRequest = z.infer<typeof JoinTripRequestSchema>;
 
 export const JoinTripResponseSchema = z.object({ trip: TripSchema, member: MemberSchema });
 export type JoinTripResponse = z.infer<typeof JoinTripResponseSchema>;
+
+export const LockTripRequestSchema = z.object({ locked: z.boolean() });
+export type LockTripRequest = z.infer<typeof LockTripRequestSchema>;

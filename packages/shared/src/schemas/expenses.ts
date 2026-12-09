@@ -56,3 +56,16 @@ export const PaymentSchema = CreatePaymentRequestSchema.extend({
   createdAt: z.string(),
 });
 export type Payment = z.infer<typeof PaymentSchema>;
+
+export const UpdateExpenseRequestSchema = CreateExpenseRequestSchema.partial().refine(
+  (v) => Object.keys(v).length > 0,
+  { message: "no fields to update" },
+);
+export type UpdateExpenseRequest = z.infer<typeof UpdateExpenseRequestSchema>;
+
+export const ExpenseWithPermissionSchema = ExpenseSchema.extend({
+  canEdit: z.boolean(),
+  updatedAt: z.string().nullable(),
+  updatedBy: z.string().uuid().nullable(),
+});
+export type ExpenseWithPermission = z.infer<typeof ExpenseWithPermissionSchema>;

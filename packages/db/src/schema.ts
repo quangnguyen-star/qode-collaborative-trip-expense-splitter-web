@@ -14,6 +14,7 @@ export const trips = pgTable("trips", {
   currency: text("currency").notNull(),
   inviteToken: text("invite_token").notNull().unique(),
   createdBy: text("created_by").notNull(),
+  lockedAt: timestamp("locked_at", { withTimezone: true }),
   createdAt: createdAt(),
 });
 
@@ -23,6 +24,7 @@ export const members = pgTable("members", {
   displayName: text("display_name").notNull(),
   role: text("role", { enum: ["owner", "member"] }).notNull(),
   sessionSecretHash: text("session_secret_hash").notNull(),
+  removedAt: timestamp("removed_at", { withTimezone: true }),
   createdAt: createdAt(),
 });
 
@@ -67,6 +69,8 @@ export const expenses = pgTable(
     splitMode: text("split_mode", { enum: ["equal", "exact"] }).notNull(),
     createdBy: text("created_by").notNull().references(() => members.id),
     createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }),
+    updatedBy: text("updated_by").references(() => members.id),
   },
   (t) => [check("expenses_amount_check", sql`${t.amountCents} > 0`)],
 );

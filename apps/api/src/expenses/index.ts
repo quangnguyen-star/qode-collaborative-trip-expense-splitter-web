@@ -1,24 +1,41 @@
 import {
   CreateExpenseRequestSchema,
   CreatePaymentRequestSchema,
+  UpdateExpenseRequestSchema,
   simplifyDebts,
   splitEqual,
   splitExact,
   type Balances,
-  type Expense,
+  type ExpenseWithPermission,
   type Payment,
 } from "@scaffold/shared";
-import { db, expenseShares, expenses, members, payments } from "@scaffold/db";
-import { and, eq, inArray } from "drizzle-orm";
+import {
+  db,
+  expenseShares,
+  expenses,
+  members,
+  payments,
+  trips,
+} from "@scaffold/db";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { Router, type Request, type Response } from "express";
-import { memberFromCookies, newId, requireMember, sessionTripIds } from "../auth";
+import {
+  memberFromCookies,
+  newId,
+  requireMember,
+  sessionTripIds,
+} from "../auth";
 
 type MemberRow = typeof members.$inferSelect;
 type ExpenseRow = typeof expenses.$inferSelect;
 type ShareRow = typeof expenseShares.$inferSelect;
 type PaymentRow = typeof payments.$inferSelect;
 
-const toExpense = (e: ExpenseRow, shares: ShareRow[]): Expense => ({
+const toExpense = (
+  e: ExpenseRow,
+  shares: ShareRow[],
+  canEdit: boolean,
+): ExpenseWithPermission => ({
   id: e.id,
   tripId: e.tripId,
   description: e.description,
@@ -27,7 +44,12 @@ const toExpense = (e: ExpenseRow, shares: ShareRow[]): Expense => ({
   splitMode: e.splitMode,
   createdBy: e.createdBy,
   createdAt: e.createdAt.toISOString(),
-  shares: shares.filter((s) => s.expenseId === e.id).map((s) => ({ memberId: s.memberId, shareCents: s.shareCents })),
+  updatedAt: e.updatedAt?.toISOString() ?? null,
+  updatedBy: e.updatedBy,
+  canEdit,
+  shares: shares
+    .filter((s) => s.expenseId === e.id)
+    .map((s) => ({ memberId: s.memberId, shareCents: s.shareCents })),
 });
 
 const toPayment = (p: PaymentRow): Payment => ({
@@ -39,118 +61,320 @@ const toPayment = (p: PaymentRow): Payment => ({
   createdAt: p.createdAt.toISOString(),
 });
 
-const badRequest = (res: Response, issues: unknown) => res.status(400).json({ error: "invalid_request", issues });
+const badRequest = (res: Response, issues: unknown) =>
+  res.status(400).json({ error: "invalid_request", issues });
 
-async function allBelongToTrip(tripId: string, ids: string[]) {
+/** Payments may involve removed members (to settle up); `activeOnly` is for new splits and payers. */
+async function allBelongToTrip(
+  tripId: string,
+  ids: string[],
+  activeOnly = false,
+) {
   const unique = [...new Set(ids)];
   const rows = await db
     .select({ id: members.id })
     .from(members)
-    .where(and(eq(members.tripId, tripId), inArray(members.id, unique)));
+    .where(
+      and(
+        eq(members.tripId, tripId),
+        inArray(members.id, unique),
+        activeOnly ? isNull(members.removedAt) : undefined,
+      ),
+    );
   return rows.length === unique.length;
+}
+
+async function isLocked(tripId: string) {
+  const [trip] = await db
+    .select({ lockedAt: trips.lockedAt })
+    .from(trips)
+    .where(eq(trips.id, tripId));
+  return trip?.lockedAt != null;
+}
+
+const canEditExpense = (actor: MemberRow, e: ExpenseRow, locked: boolean) =>
+  actor.role === "owner" || (actor.id === e.createdBy && !locked);
+
+const tripLocked = (res: Response) =>
+  res.status(409).json({ error: "trip_locked" });
+
+/** Resolves the caller for an /expenses/:eid route and enforces the creator-or-organizer matrix. */
+async function loadEditable(req: Request, res: Response) {
+  if (sessionTripIds(req).length === 0) {
+    res.status(401).json({ error: "unauthorized" });
+    return null;
+  }
+  const [expense] = await db
+    .select()
+    .from(expenses)
+    .where(eq(expenses.id, req.params.eid as string));
+  if (!expense) {
+    res.status(404).json({ error: "not_found" });
+    return null;
+  }
+  const actor = await memberFromCookies(req, expense.tripId);
+  if (!actor || (actor.role !== "owner" && actor.id !== expense.createdBy)) {
+    res.status(403).json({ error: "forbidden" });
+    return null;
+  }
+  if (!canEditExpense(actor, expense, await isLocked(expense.tripId))) {
+    tripLocked(res);
+    return null;
+  }
+  return { actor, expense };
 }
 
 async function sharesFor(expenseIds: string[]) {
   if (expenseIds.length === 0) return [];
-  return db.select().from(expenseShares).where(inArray(expenseShares.expenseId, expenseIds));
+  return db
+    .select()
+    .from(expenseShares)
+    .where(inArray(expenseShares.expenseId, expenseIds));
 }
 
 export const expensesRouter = Router();
 
-expensesRouter.get("/trips/:id/expenses", requireMember(), async (req: Request, res: Response) => {
-  const actor = req.member as MemberRow;
-  const rows = await db.select().from(expenses).where(eq(expenses.tripId, actor.tripId));
-  const shares = await sharesFor(rows.map((r) => r.id));
-  const list = rows
-    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-    .map((e) => toExpense(e, shares));
-  res.json({ expenses: list });
-});
+expensesRouter.get(
+  "/trips/:id/expenses",
+  requireMember(),
+  async (req: Request, res: Response) => {
+    const actor = req.member as MemberRow;
+    const rows = await db
+      .select()
+      .from(expenses)
+      .where(eq(expenses.tripId, actor.tripId));
+    const shares = await sharesFor(rows.map((r) => r.id));
+    const locked = await isLocked(actor.tripId);
+    const list = rows
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .map((e) => toExpense(e, shares, canEditExpense(actor, e, locked)));
+    res.json({ expenses: list });
+  },
+);
 
-expensesRouter.post("/trips/:id/expenses", requireMember(), async (req: Request, res: Response) => {
-  const actor = req.member as MemberRow;
-  const parsed = CreateExpenseRequestSchema.safeParse(req.body);
+expensesRouter.post(
+  "/trips/:id/expenses",
+  requireMember(),
+  async (req: Request, res: Response) => {
+    const actor = req.member as MemberRow;
+    if (await isLocked(actor.tripId)) return tripLocked(res);
+    const parsed = CreateExpenseRequestSchema.safeParse(req.body);
+    if (!parsed.success) return badRequest(res, parsed.error.issues);
+    const { description, amountCents, paidBy, splitMode, shares } = parsed.data;
+
+    const shareIds = shares.map((s) => s.memberId);
+    if (new Set(shareIds).size !== shareIds.length)
+      return badRequest(res, "duplicate share members");
+    if (!(await allBelongToTrip(actor.tripId, [paidBy, ...shareIds], true))) {
+      return badRequest(res, "members must belong to the trip");
+    }
+
+    let resolved: Record<string, number>;
+    try {
+      resolved =
+        splitMode === "equal"
+          ? splitEqual(amountCents, shareIds)
+          : splitExact(
+              amountCents,
+              Object.fromEntries(shares.map((s) => [s.memberId, s.shareCents])),
+            );
+    } catch (err) {
+      return badRequest(res, (err as Error).message);
+    }
+
+    const id = newId();
+    const shareRows = Object.entries(resolved).map(
+      ([memberId, shareCents]) => ({ expenseId: id, memberId, shareCents }),
+    );
+    const expense = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(expenses)
+        .values({
+          id,
+          tripId: actor.tripId,
+          description,
+          amountCents,
+          paidBy,
+          splitMode,
+          createdBy: actor.id,
+        })
+        .returning();
+      const inserted = await tx
+        .insert(expenseShares)
+        .values(shareRows)
+        .returning();
+      return toExpense(row as ExpenseRow, inserted, true);
+    });
+    res.status(201).json({ expense });
+  },
+);
+
+expensesRouter.patch("/expenses/:eid", async (req: Request, res: Response) => {
+  const ctx = await loadEditable(req, res);
+  if (!ctx) return;
+  const { actor, expense } = ctx;
+  const parsed = UpdateExpenseRequestSchema.safeParse(req.body);
   if (!parsed.success) return badRequest(res, parsed.error.issues);
-  const { description, amountCents, paidBy, splitMode, shares } = parsed.data;
+  const patch = parsed.data;
 
-  const shareIds = shares.map((s) => s.memberId);
-  if (new Set(shareIds).size !== shareIds.length) return badRequest(res, "duplicate share members");
-  if (!(await allBelongToTrip(actor.tripId, [paidBy, ...shareIds]))) {
+  const existing = await sharesFor([expense.id]);
+  const description = patch.description ?? expense.description;
+  const amountCents = patch.amountCents ?? expense.amountCents;
+  const paidBy = patch.paidBy ?? expense.paidBy;
+  const splitMode = patch.splitMode ?? expense.splitMode;
+
+  const newIds = [
+    ...(patch.paidBy ? [patch.paidBy] : []),
+    ...(patch.shares?.map((s) => s.memberId) ?? []),
+  ];
+  if (
+    patch.shares &&
+    new Set(newIds.slice(patch.paidBy ? 1 : 0)).size !== patch.shares.length
+  ) {
+    return badRequest(res, "duplicate share members");
+  }
+  if (
+    newIds.length > 0 &&
+    !(await allBelongToTrip(expense.tripId, newIds, true))
+  ) {
     return badRequest(res, "members must belong to the trip");
   }
 
-  let resolved: Record<string, number>;
-  try {
-    resolved =
-      splitMode === "equal"
-        ? splitEqual(amountCents, shareIds)
-        : splitExact(amountCents, Object.fromEntries(shares.map((s) => [s.memberId, s.shareCents])));
-  } catch (err) {
-    return badRequest(res, (err as Error).message);
+  // Without new shares the existing participants are kept (they may include removed members).
+  const shareInput =
+    patch.shares ??
+    existing.map((s) => ({ memberId: s.memberId, shareCents: s.shareCents }));
+  const recompute =
+    patch.shares !== undefined ||
+    patch.amountCents !== undefined ||
+    patch.splitMode !== undefined;
+  let resolved: Record<string, number> | null = null;
+  if (recompute) {
+    try {
+      resolved =
+        splitMode === "equal"
+          ? splitEqual(
+              amountCents,
+              shareInput.map((s) => s.memberId),
+            )
+          : splitExact(
+              amountCents,
+              Object.fromEntries(
+                shareInput.map((s) => [s.memberId, s.shareCents]),
+              ),
+            );
+    } catch (err) {
+      return badRequest(res, (err as Error).message);
+    }
   }
 
-  const id = newId();
-  const shareRows = Object.entries(resolved).map(([memberId, shareCents]) => ({ expenseId: id, memberId, shareCents }));
-  const expense = await db.transaction(async (tx) => {
+  const updated = await db.transaction(async (tx) => {
     const [row] = await tx
-      .insert(expenses)
-      .values({ id, tripId: actor.tripId, description, amountCents, paidBy, splitMode, createdBy: actor.id })
+      .update(expenses)
+      .set({
+        description,
+        amountCents,
+        paidBy,
+        splitMode,
+        updatedAt: new Date(),
+        updatedBy: actor.id,
+      })
+      .where(eq(expenses.id, expense.id))
       .returning();
-    const inserted = await tx.insert(expenseShares).values(shareRows).returning();
-    return toExpense(row as ExpenseRow, inserted);
+    let shareRows = existing;
+    if (resolved) {
+      await tx
+        .delete(expenseShares)
+        .where(eq(expenseShares.expenseId, expense.id));
+      shareRows = await tx
+        .insert(expenseShares)
+        .values(
+          Object.entries(resolved).map(([memberId, shareCents]) => ({
+            expenseId: expense.id,
+            memberId,
+            shareCents,
+          })),
+        )
+        .returning();
+    }
+    return toExpense(row as ExpenseRow, shareRows, true);
   });
-  res.status(201).json({ expense });
+  res.json({ expense: updated });
 });
 
 expensesRouter.delete("/expenses/:eid", async (req: Request, res: Response) => {
-  const eid = req.params.eid as string;
-  if (sessionTripIds(req).length === 0) return res.status(401).json({ error: "unauthorized" });
-  const [expense] = await db.select().from(expenses).where(eq(expenses.id, eid));
-  if (!expense) return res.status(404).json({ error: "not_found" });
-  const actor = await memberFromCookies(req, expense.tripId);
-  if (!actor || (actor.role !== "owner" && actor.id !== expense.createdBy)) {
-    return res.status(403).json({ error: "forbidden" });
-  }
-  await db.delete(expenses).where(eq(expenses.id, expense.id));
+  const ctx = await loadEditable(req, res);
+  if (!ctx) return;
+  await db.delete(expenses).where(eq(expenses.id, ctx.expense.id));
   res.status(204).end();
 });
 
-expensesRouter.post("/trips/:id/payments", requireMember(), async (req: Request, res: Response) => {
-  const actor = req.member as MemberRow;
-  const parsed = CreatePaymentRequestSchema.safeParse(req.body);
-  if (!parsed.success) return badRequest(res, parsed.error.issues);
-  const { fromMember, toMember, amountCents } = parsed.data;
-  if (fromMember === toMember) return badRequest(res, "payer and payee must differ");
-  if (!(await allBelongToTrip(actor.tripId, [fromMember, toMember]))) {
-    return badRequest(res, "members must belong to the trip");
-  }
-  const [row] = await db
-    .insert(payments)
-    .values({ id: newId(), tripId: actor.tripId, fromMember, toMember, amountCents })
-    .returning();
-  res.status(201).json({ payment: toPayment(row as PaymentRow) });
-});
+expensesRouter.post(
+  "/trips/:id/payments",
+  requireMember(),
+  async (req: Request, res: Response) => {
+    const actor = req.member as MemberRow;
+    const parsed = CreatePaymentRequestSchema.safeParse(req.body);
+    if (!parsed.success) return badRequest(res, parsed.error.issues);
+    const { fromMember, toMember, amountCents } = parsed.data;
+    if (fromMember === toMember)
+      return badRequest(res, "payer and payee must differ");
+    if (!(await allBelongToTrip(actor.tripId, [fromMember, toMember]))) {
+      return badRequest(res, "members must belong to the trip");
+    }
+    const [row] = await db
+      .insert(payments)
+      .values({
+        id: newId(),
+        tripId: actor.tripId,
+        fromMember,
+        toMember,
+        amountCents,
+      })
+      .returning();
+    res.status(201).json({ payment: toPayment(row as PaymentRow) });
+  },
+);
 
-expensesRouter.get("/trips/:id/balances", requireMember(), async (req: Request, res: Response) => {
-  const actor = req.member as MemberRow;
-  const tripMembers = await db.select({ id: members.id }).from(members).where(eq(members.tripId, actor.tripId));
-  const expenseRows = await db.select().from(expenses).where(eq(expenses.tripId, actor.tripId));
-  const shareRows = await sharesFor(expenseRows.map((e) => e.id));
-  const paymentRows = await db.select().from(payments).where(eq(payments.tripId, actor.tripId));
+expensesRouter.get(
+  "/trips/:id/balances",
+  requireMember(),
+  async (req: Request, res: Response) => {
+    const actor = req.member as MemberRow;
+    const tripMembers = await db
+      .select({ id: members.id })
+      .from(members)
+      .where(eq(members.tripId, actor.tripId));
+    const expenseRows = await db
+      .select()
+      .from(expenses)
+      .where(eq(expenses.tripId, actor.tripId));
+    const shareRows = await sharesFor(expenseRows.map((e) => e.id));
+    const paymentRows = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.tripId, actor.tripId));
 
-  const net: Record<string, number> = Object.fromEntries(tripMembers.map((m) => [m.id, 0]));
-  const add = (id: string, cents: number) => {
-    net[id] = (net[id] ?? 0) + cents;
-  };
-  for (const e of expenseRows) add(e.paidBy, e.amountCents);
-  for (const s of shareRows) add(s.memberId, -s.shareCents);
-  // A payment from A to B settles debt: A owes less, B is owed less.
-  for (const p of paymentRows) {
-    add(p.fromMember, p.amountCents);
-    add(p.toMember, -p.amountCents);
-  }
+    const net: Record<string, number> = Object.fromEntries(
+      tripMembers.map((m) => [m.id, 0]),
+    );
+    const add = (id: string, cents: number) => {
+      net[id] = (net[id] ?? 0) + cents;
+    };
+    for (const e of expenseRows) add(e.paidBy, e.amountCents);
+    for (const s of shareRows) add(s.memberId, -s.shareCents);
+    // A payment from A to B settles debt: A owes less, B is owed less.
+    for (const p of paymentRows) {
+      add(p.fromMember, p.amountCents);
+      add(p.toMember, -p.amountCents);
+    }
 
-  const transfers = simplifyDebts(net).map((t) => ({ from: t.from, to: t.to, amountCents: t.amount }));
-  const body: Balances = { net, transfers };
-  res.json(body);
-});
+    const transfers = simplifyDebts(net).map((t) => ({
+      from: t.from,
+      to: t.to,
+      amountCents: t.amount,
+    }));
+    const body: Balances = { net, transfers };
+    res.json(body);
+  },
+);
