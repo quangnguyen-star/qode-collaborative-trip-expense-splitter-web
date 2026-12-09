@@ -10,6 +10,7 @@ import { activityRouter } from "./activity";
 import { expensesRouter } from "./expenses";
 import { receiptRouter } from "./expenses/receipt";
 import { itemsRouter } from "./items";
+import { notificationsRouter } from "./notifications";
 import { tripsRouter } from "./trips";
 
 export function createApp() {
@@ -42,6 +43,7 @@ export function createApp() {
   app.use("/api", itemsRouter);
   app.use("/api", expensesRouter);
   app.use("/api", receiptRouter);
+  app.use("/api", notificationsRouter);
   app.use("/api", activityRouter);
 
   // In production, serve the built web client from the same process.
