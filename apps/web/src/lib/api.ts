@@ -79,16 +79,16 @@ const live = {
   getInvite: (token: string) => send<InviteInfo>("GET", `/api/invites/${encodeURIComponent(token)}`),
   joinTrip: (token: string, req: JoinTripRequest) =>
     send<JoinTripResponse>("POST", `/api/invites/${encodeURIComponent(token)}/join`, req),
-  listItems: (tripId: string) => send<Item[]>("GET", `/api/trips/${tripId}/items`),
-  createItem: (tripId: string, req: CreateItemRequest) => send<Item>("POST", `/api/trips/${tripId}/items`, req),
-  vote: (tripId: string, itemId: string, req: VoteRequest) =>
-    send<Item>("POST", `/api/trips/${tripId}/items/${itemId}/vote`, req),
-  listExpenses: (tripId: string) => send<Expense[]>("GET", `/api/trips/${tripId}/expenses`),
+  listItems: (tripId: string) => send<{ items: Item[] }>("GET", `/api/trips/${tripId}/items`).then((r) => r.items),
+  createItem: (tripId: string, req: CreateItemRequest) => send<{ item: Item }>("POST", `/api/trips/${tripId}/items`, req).then((r) => r.item),
+  vote: (itemId: string, req: VoteRequest) =>
+    send<{ item: Item }>("PUT", `/api/items/${itemId}/vote`, req).then((r) => r.item),
+  listExpenses: (tripId: string) => send<{ expenses: Expense[] }>("GET", `/api/trips/${tripId}/expenses`).then((r) => r.expenses),
   createExpense: (tripId: string, req: CreateExpenseRequest) =>
-    send<Expense>("POST", `/api/trips/${tripId}/expenses`, req),
+    send<{ expense: Expense }>("POST", `/api/trips/${tripId}/expenses`, req).then((r) => r.expense),
   getBalances: (tripId: string) => send<Balances>("GET", `/api/trips/${tripId}/balances`),
   createPayment: (tripId: string, req: CreatePaymentRequest) =>
-    send<Payment>("POST", `/api/trips/${tripId}/payments`, req),
+    send<{ payment: Payment }>("POST", `/api/trips/${tripId}/payments`, req).then((r) => r.payment),
 };
 
 const mock: typeof live = {
@@ -101,8 +101,8 @@ const mock: typeof live = {
   }),
   listItems: async () => [],
   createItem: async (tripId, req) => mockItem(tripId, req),
-  vote: async (tripId, _itemId, req) => ({
-    ...mockItem(tripId, { kind: "activity", title: "Mock item" }),
+  vote: async (_itemId, req) => ({
+    ...mockItem(MOCK_TRIP_ID, { kind: "activity", title: "Mock item" }),
     myVote: req.value,
     upCount: req.value === 1 ? 1 : 0,
     downCount: req.value === -1 ? 1 : 0,

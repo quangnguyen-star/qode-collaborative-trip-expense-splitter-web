@@ -19,7 +19,7 @@ function hostOf(url: string): string {
 export function ItemCard({ item }: { item: Item }) {
   const client = useQueryClient();
   const vote = useMutation({
-    mutationFn: (value: 1 | -1 | 0) => api.vote(item.tripId, item.id, { value }),
+    mutationFn: (value: 1 | -1 | 0) => api.vote(item.id, { value }),
     onSuccess: () => client.invalidateQueries({ queryKey: ["items", item.tripId] }),
     onError: () => toast.error("Could not save your vote. Try again."),
   });

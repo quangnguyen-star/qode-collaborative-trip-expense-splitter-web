@@ -11,7 +11,10 @@ export function assertQaEmail(email: string | undefined): string {
 
 /** Stable ids per QA email, so bin/qa-login can name the trip's cookie without asking the database. */
 export const qaTripId = (email: string) => `qa-${createHash("sha256").update(email).digest("hex").slice(0, 24)}`;
-const qaMemberId = (email: string) => `qa-m-${createHash("sha256").update(email).digest("hex").slice(0, 24)}`;
+const qaMemberId = (email: string) => {
+  const h = createHash("sha256").update(email).digest("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+};
 
 /**
  * Finds or creates the QA user's own trip with them as its owner, rotates the member's session
