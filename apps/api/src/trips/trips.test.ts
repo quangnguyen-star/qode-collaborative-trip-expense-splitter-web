@@ -1,21 +1,10 @@
-import { getPool } from "@scaffold/db";
-import * as schema from "@scaffold/db/schema";
-import { drizzle } from "drizzle-orm/node-postgres";
 import request from "supertest";
-import { beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createApp } from "../app";
 
 // These exercise the real database schema, so they only run when DATABASE_URL is set.
 describe.skipIf(!process.env.DATABASE_URL)("trips, auth and invites API", () => {
   const app = createApp();
-
-  // The schema is applied with db:push and no migrations are committed, so a fresh test
-  // database has no tables until we push them here.
-  beforeAll(async () => {
-    const { pushSchema } = await import("drizzle-kit/api");
-    const { apply } = await pushSchema(schema, drizzle(getPool()) as never);
-    await apply();
-  }, 60_000);
 
   async function createTrip(ownerName = "Owner") {
     const res = await request(app).post("/api/trips").send({ name: "Lisbon", currency: "eur", ownerName });
