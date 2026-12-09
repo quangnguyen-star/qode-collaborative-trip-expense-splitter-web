@@ -1,4 +1,4 @@
-import { splitEqual, type Member } from "@scaffold/shared";
+import { splitEqual, type ExpenseWithPermission } from "@scaffold/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { toast } from "sonner";
@@ -10,41 +10,80 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { api } from "@/lib/api";
+import { handleMutationError, refreshTrip, request, type TripMember } from "@/features/trip/useTrip";
 import { formatMoney } from "@/lib/format";
 import { parseCents } from "./money";
 
-export function ExpenseForm({ tripId, members, me, currency }: { tripId: string; members: Member[]; me: string; currency: string }) {
+type Props = {
+  tripId: string;
+  members: TripMember[];
+  me: string;
+  currency: string;
+  locked?: boolean;
+  // Present when editing: the form is prefilled, saves with PATCH and renders without its own card.
+  expense?: ExpenseWithPermission;
+  onSaved?: () => void;
+};
+
+const centsToInput = (cents: number) => (cents / 100).toFixed(2);
+
+export function ExpenseForm({ tripId, members: allMembers, me, currency, locked = false, expense, onSaved }: Props) {
   const client = useQueryClient();
-  const [description, setDescription] = useState("");
-  const [amount, setAmount] = useState("");
-  const [paidBy, setPaidBy] = useState(me);
-  const [mode, setMode] = useState<"equal" | "exact">("equal");
-  const [included, setIncluded] = useState<Record<string, boolean>>(() => Object.fromEntries(members.map((m) => [m.id, true])));
-  const [exact, setExact] = useState<Record<string, string>>({});
+  const editing = expense !== undefined;
+  // Removed members cannot join new splits or pay; an edited expense keeps the ones it already involves.
+  const involved = new Set(expense ? [expense.paidBy, ...expense.shares.map((s) => s.memberId)] : []);
+  const members = allMembers.filter((m) => !m.removed || involved.has(m.id));
+  const selectable = (m: TripMember) => !m.removed;
+  const [description, setDescription] = useState(expense?.description ?? "");
+  const [amount, setAmount] = useState(expense ? centsToInput(expense.amountCents) : "");
+  const [paidBy, setPaidBy] = useState(expense?.paidBy ?? me);
+  const [mode, setMode] = useState<"equal" | "exact">(expense?.splitMode ?? "equal");
+  const [included, setIncluded] = useState<Record<string, boolean>>(() =>
+    expense
+      ? Object.fromEntries(expense.shares.map((s) => [s.memberId, true]))
+      : Object.fromEntries(members.map((m) => [m.id, true])),
+  );
+  const [exact, setExact] = useState<Record<string, string>>(() =>
+    expense ? Object.fromEntries(expense.shares.map((s) => [s.memberId, centsToInput(s.shareCents)])) : {},
+  );
   const [formError, setFormError] = useState<string | null>(null);
 
   const create = useMutation({
-    mutationFn: (req: Parameters<typeof api.createExpense>[1]) => api.createExpense(tripId, req),
+    mutationFn: (req: Parameters<typeof api.createExpense>[1]) =>
+      expense ? request("PATCH", `/api/expenses/${expense.id}`, req) : api.createExpense(tripId, req),
     onSuccess: () => {
-      client.invalidateQueries({ queryKey: ["expenses", tripId] });
-      client.invalidateQueries({ queryKey: ["balances", tripId] });
-      toast.success("Expense added");
-      setDescription("");
-      setAmount("");
-      setExact({});
+      void refreshTrip(client, tripId);
+      toast.success(editing ? "Expense updated" : "Expense added");
+      if (!editing) {
+        setDescription("");
+        setAmount("");
+        setExact({});
+      }
+      onSaved?.();
     },
-    onError: () => setFormError("We could not save the expense. Check the details and try again."),
+    onError: (err) => {
+      const status = (err as { status?: number }).status;
+      if (status === 403 || status === 409) {
+        handleMutationError(client, tripId, err, "");
+        onSaved?.();
+      } else {
+        setFormError("We could not save the expense. Check the details and try again.");
+      }
+    },
   });
+
+  const idp = editing ? `expense-${expense.id}` : "expense";
 
   function submit(e: FormEvent) {
     e.preventDefault();
     setFormError(null);
+    if (locked) return;
     const amountCents = parseCents(amount);
     if (!amountCents || amountCents <= 0) return setFormError("Enter an amount greater than zero, like 24.50.");
 
     let shares: { memberId: string; shareCents: number }[];
     if (mode === "equal") {
-      const ids = members.filter((m) => included[m.id]).map((m) => m.id);
+      const ids = members.filter((m) => included[m.id] && (selectable(m) || involved.has(m.id))).map((m) => m.id);
       if (ids.length === 0) return setFormError("Pick at least one person to split between.");
       shares = Object.entries(splitEqual(amountCents, ids)).map(([memberId, shareCents]) => ({ memberId, shareCents }));
     } else {
@@ -64,29 +103,24 @@ export function ExpenseForm({ tripId, members, me, currency }: { tripId: string;
     create.mutate({ description, amountCents, paidBy, splitMode: mode, shares });
   }
 
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Add an expense</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={submit} className="space-y-4" data-testid="expense-form">
+  const form = (
+        <form onSubmit={submit} className="space-y-4" data-testid={editing ? `expense-edit-form-${expense.id}` : "expense-form"}>
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
-              <Label htmlFor="expense-description">Description</Label>
-              <Input id="expense-description" data-testid="expense-description" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={200} required />
+              <Label htmlFor={`${idp}-description`}>Description</Label>
+              <Input id={`${idp}-description`} data-testid={editing ? `${idp}-description` : "expense-description"} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={200} required />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="expense-amount">Amount ({currency})</Label>
-              <Input id="expense-amount" data-testid="expense-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} required />
+              <Label htmlFor={`${idp}-amount`}>Amount ({currency})</Label>
+              <Input id={`${idp}-amount`} data-testid={`${idp}-amount`} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} required />
             </div>
           </div>
           <div className="space-y-2">
-            <Label htmlFor="expense-paid-by">Paid by</Label>
-            <NativeSelect id="expense-paid-by" data-testid="expense-paid-by" className="w-full" value={paidBy} onChange={(e) => setPaidBy(e.target.value)}>
+            <Label htmlFor={`${idp}-paid-by`}>Paid by</Label>
+            <NativeSelect id={`${idp}-paid-by`} data-testid={`${idp}-paid-by`} className="w-full" value={paidBy} onChange={(e) => setPaidBy(e.target.value)}>
               {members.map((m) => (
-                <NativeSelectOption key={m.id} value={m.id}>
-                  {m.displayName}
+                <NativeSelectOption key={m.id} value={m.id} disabled={!selectable(m)}>
+                  {m.displayName}{m.removed ? " (removed)" : ""}
                 </NativeSelectOption>
               ))}
             </NativeSelect>
@@ -95,12 +129,12 @@ export function ExpenseForm({ tripId, members, me, currency }: { tripId: string;
             <legend className="text-sm font-medium">Split</legend>
             <RadioGroup value={mode} onValueChange={(v) => setMode(v as "equal" | "exact")} className="flex gap-6">
               <div className="flex items-center gap-2">
-                <RadioGroupItem id="split-equal" value="equal" data-testid="split-equal" />
-                <Label htmlFor="split-equal">Equally</Label>
+                <RadioGroupItem id={`${idp}-split-equal`} value="equal" data-testid={`${idp}-split-equal`} />
+                <Label htmlFor={`${idp}-split-equal`}>Equally</Label>
               </div>
               <div className="flex items-center gap-2">
-                <RadioGroupItem id="split-exact" value="exact" data-testid="split-exact" />
-                <Label htmlFor="split-exact">Exact amounts</Label>
+                <RadioGroupItem id={`${idp}-split-exact`} value="exact" data-testid={`${idp}-split-exact`} />
+                <Label htmlFor={`${idp}-split-exact`}>Exact amounts</Label>
               </div>
             </RadioGroup>
             <ul className="space-y-2">
@@ -109,22 +143,24 @@ export function ExpenseForm({ tripId, members, me, currency }: { tripId: string;
                   {mode === "equal" ? (
                     <div className="flex items-center gap-2">
                       <Checkbox
-                        id={`split-include-${m.id}`}
+                        id={`${idp}-split-include-${m.id}`}
                         checked={included[m.id] ?? false}
+                        disabled={!selectable(m)}
                         onCheckedChange={(c) => setIncluded((prev) => ({ ...prev, [m.id]: c === true }))}
                       />
-                      <Label htmlFor={`split-include-${m.id}`}>{m.displayName}</Label>
+                      <Label htmlFor={`${idp}-split-include-${m.id}`}>{m.displayName}</Label>
                     </div>
                   ) : (
                     <>
-                      <Label htmlFor={`split-amount-${m.id}`} className="min-w-0 break-words">
+                      <Label htmlFor={`${idp}-split-amount-${m.id}`} className="min-w-0 break-words">
                         {m.displayName}
                       </Label>
                       <Input
-                        id={`split-amount-${m.id}`}
-                        data-testid={`split-amount-${m.id}`}
+                        id={`${idp}-split-amount-${m.id}`}
+                        data-testid={`${idp}-split-amount-${m.id}`}
                         inputMode="decimal"
                         className="w-28"
+                        disabled={!selectable(m)}
                         value={exact[m.id] ?? ""}
                         onChange={(e) => setExact((prev) => ({ ...prev, [m.id]: e.target.value }))}
                       />
@@ -139,11 +175,24 @@ export function ExpenseForm({ tripId, members, me, currency }: { tripId: string;
               {formError}
             </p>
           ) : null}
-          <Button type="submit" data-testid="expense-submit" disabled={create.isPending}>
-            {create.isPending ? "Saving" : "Add expense"}
+          {locked ? (
+            <p className="text-sm text-muted-foreground" data-testid="expense-locked-message">
+              This trip is locked, so expenses cannot be added. Ask the organizer to unlock it.
+            </p>
+          ) : null}
+          <Button type="submit" data-testid={editing ? "expense-save" : "expense-submit"} disabled={create.isPending || locked}>
+            {create.isPending ? "Saving" : editing ? "Save changes" : "Add expense"}
           </Button>
         </form>
-      </CardContent>
+  );
+
+  if (editing) return form;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Add an expense</CardTitle>
+      </CardHeader>
+      <CardContent>{form}</CardContent>
     </Card>
   );
 }
