@@ -2,6 +2,9 @@ import {
   CreateExpenseRequestSchema,
   CreatePaymentRequestSchema,
   UpdateExpenseRequestSchema,
+  allocateProportional,
+  convertMinor,
+  parseRate,
   simplifyDebts,
   splitEqual,
   splitExact,
@@ -14,6 +17,7 @@ import {
   db,
   expenseShares,
   expenses,
+  fxRates,
   members,
   payments,
   trips,
@@ -111,6 +115,51 @@ async function tripCurrency(tripId: string) {
   return trip?.currency ?? "";
 }
 
+const BASE_RATE_MICROS = 1_000_000;
+
+class FxError extends Error {}
+
+/** Rate for `currency` -> `base`: 1 when equal, else the supplied rate, else the fx_rates table. */
+async function resolveRate(
+  currency: string,
+  base: string,
+  fxRate: string | undefined,
+) {
+  if (currency === base) return BASE_RATE_MICROS;
+  if (fxRate !== undefined) return Number(parseRate(fxRate));
+  const [row] = await db
+    .select({ rateMicros: fxRates.rateMicros })
+    .from(fxRates)
+    .where(
+      and(eq(fxRates.fromCurrency, currency), eq(fxRates.toCurrency, base)),
+    );
+  if (!row) throw new FxError("fx_rate_required");
+  return row.rateMicros;
+}
+
+/**
+ * Splits a converted amount. Equal splits run in base cents; exact shares arrive in the original
+ * currency, must sum to it, and are scaled to the base amount by largest remainder.
+ */
+function allocateShares(
+  mode: "equal" | "exact",
+  originalCents: number,
+  baseCents: number,
+  sameCurrency: boolean,
+  input: { memberId: string; shareCents: number }[],
+) {
+  const ids = input.map((s) => s.memberId);
+  if (mode === "equal") return splitEqual(baseCents, ids);
+  const weights = Object.fromEntries(input.map((s) => [s.memberId, s.shareCents]));
+  if (sameCurrency) return splitExact(baseCents, weights);
+  splitExact(originalCents, weights);
+  const parts = allocateProportional(
+    baseCents,
+    input.map((s) => s.shareCents),
+  );
+  return Object.fromEntries(ids.map((id, i) => [id, parts[i] as number]));
+}
+
 const canEditExpense = (actor: MemberRow, e: ExpenseRow, locked: boolean) =>
   actor.role === "owner" || (actor.id === e.createdBy && !locked);
 
@@ -182,7 +231,10 @@ expensesRouter.post(
     if (await isLocked(actor.tripId)) return tripLocked(res);
     const parsed = CreateExpenseRequestSchema.safeParse(req.body);
     if (!parsed.success) return badRequest(res, parsed.error.issues);
-    const { description, amountCents, paidBy, splitMode, shares } = parsed.data;
+    const { description, paidBy, splitMode, shares } = parsed.data;
+    const originalAmountCents = parsed.data.amountCents;
+    const baseCurrency = await tripCurrency(actor.tripId);
+    const currency = parsed.data.currency ?? baseCurrency;
 
     const shareIds = shares.map((s) => s.memberId);
     if (new Set(shareIds).size !== shareIds.length)
@@ -192,15 +244,27 @@ expensesRouter.post(
     }
 
     let resolved: Record<string, number>;
+    let fxRateMicros: number;
+    let amountCents: number;
     try {
-      resolved =
-        splitMode === "equal"
-          ? splitEqual(amountCents, shareIds)
-          : splitExact(
-              amountCents,
-              Object.fromEntries(shares.map((s) => [s.memberId, s.shareCents])),
-            );
+      fxRateMicros = await resolveRate(currency, baseCurrency, parsed.data.fxRate);
+      amountCents = convertMinor(
+        originalAmountCents,
+        fxRateMicros,
+        currency,
+        baseCurrency,
+      );
+      if (amountCents <= 0) return badRequest(res, "converted amount is zero");
+      resolved = allocateShares(
+        splitMode,
+        originalAmountCents,
+        amountCents,
+        currency === baseCurrency,
+        shares,
+      );
     } catch (err) {
+      if (err instanceof FxError)
+        return res.status(400).json({ error: "fx_rate_required" });
       return badRequest(res, (err as Error).message);
     }
 
@@ -216,6 +280,9 @@ expensesRouter.post(
           tripId: actor.tripId,
           description,
           amountCents,
+          currency,
+          originalAmountCents,
+          fxRateMicros,
           paidBy,
           splitMode,
           createdBy: actor.id,
@@ -229,7 +296,7 @@ expensesRouter.post(
         row as ExpenseRow,
         inserted,
         true,
-        await tripCurrency(actor.tripId),
+        baseCurrency,
       );
     });
     res.status(201).json({ expense });
@@ -246,7 +313,11 @@ expensesRouter.patch("/expenses/:eid", async (req: Request, res: Response) => {
 
   const existing = await sharesFor([expense.id]);
   const description = patch.description ?? expense.description;
-  const amountCents = patch.amountCents ?? expense.amountCents;
+  const baseCurrency = await tripCurrency(expense.tripId);
+  const oldCurrency = expense.currency || baseCurrency;
+  const currency = patch.currency ?? oldCurrency;
+  const originalAmountCents =
+    patch.amountCents ?? expense.originalAmountCents ?? expense.amountCents;
   const paidBy = patch.paidBy ?? expense.paidBy;
   const splitMode = patch.splitMode ?? expense.splitMode;
 
@@ -268,29 +339,65 @@ expensesRouter.patch("/expenses/:eid", async (req: Request, res: Response) => {
   }
 
   // Without new shares the existing participants are kept (they may include removed members).
-  const shareInput =
-    patch.shares ??
-    existing.map((s) => ({ memberId: s.memberId, shareCents: s.shareCents }));
-  const recompute =
-    patch.shares !== undefined ||
+  const reconvert =
     patch.amountCents !== undefined ||
+    patch.currency !== undefined ||
+    patch.fxRate !== undefined;
+  const recompute =
+    reconvert ||
+    patch.shares !== undefined ||
     patch.splitMode !== undefined;
   let resolved: Record<string, number> | null = null;
+  let fxRateMicros = expense.fxRateMicros;
+  let amountCents = expense.amountCents;
   if (recompute) {
     try {
-      resolved =
-        splitMode === "equal"
-          ? splitEqual(
-              amountCents,
-              shareInput.map((s) => s.memberId),
-            )
-          : splitExact(
-              amountCents,
-              Object.fromEntries(
-                shareInput.map((s) => [s.memberId, s.shareCents]),
-              ),
-            );
+      if (patch.currency !== undefined && currency !== oldCurrency) {
+        fxRateMicros = await resolveRate(currency, baseCurrency, patch.fxRate);
+      } else if (patch.fxRate !== undefined) {
+        fxRateMicros = await resolveRate(currency, baseCurrency, patch.fxRate);
+      } else if (currency === baseCurrency) {
+        fxRateMicros = BASE_RATE_MICROS;
+      }
+      if (reconvert) {
+        amountCents = convertMinor(
+          originalAmountCents,
+          fxRateMicros,
+          currency,
+          baseCurrency,
+        );
+        if (amountCents <= 0)
+          return badRequest(res, "converted amount is zero");
+      }
+      if (patch.shares) {
+        resolved = allocateShares(
+          splitMode,
+          originalAmountCents,
+          amountCents,
+          currency === baseCurrency,
+          patch.shares,
+        );
+      } else if (currency === baseCurrency || splitMode === "equal") {
+        resolved = allocateShares(
+          splitMode,
+          originalAmountCents,
+          amountCents,
+          true,
+          existing,
+        );
+      } else {
+        // Kept participants hold base-currency shares: scale them to the new base amount.
+        const parts = allocateProportional(
+          amountCents,
+          existing.map((s) => s.shareCents),
+        );
+        resolved = Object.fromEntries(
+          existing.map((s, i) => [s.memberId, parts[i] as number]),
+        );
+      }
     } catch (err) {
+      if (err instanceof FxError)
+        return res.status(400).json({ error: "fx_rate_required" });
       return badRequest(res, (err as Error).message);
     }
   }
@@ -301,6 +408,9 @@ expensesRouter.patch("/expenses/:eid", async (req: Request, res: Response) => {
       .set({
         description,
         amountCents,
+        currency,
+        originalAmountCents,
+        fxRateMicros,
         paidBy,
         splitMode,
         updatedAt: new Date(),
@@ -328,7 +438,7 @@ expensesRouter.patch("/expenses/:eid", async (req: Request, res: Response) => {
       row as ExpenseRow,
       shareRows,
       true,
-      await tripCurrency(expense.tripId),
+      baseCurrency,
     );
   });
   res.json({ expense: updated });

@@ -6,7 +6,7 @@ import {
   type InviteInfo,
   type JoinTripResponse,
 } from "@scaffold/shared";
-import { db, members, trips } from "@scaffold/db";
+import { db, expenses, members, trips } from "@scaffold/db";
 import { and, count, eq, inArray, isNull } from "drizzle-orm";
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
@@ -140,6 +140,22 @@ tripsRouter.patch(
     const parsed = UpdateTripRequestSchema.safeParse(req.body);
     if (!parsed.success) return badRequest(res, parsed.error.issues);
     const member = req.member as MemberRow;
+    if (parsed.data.currency !== undefined) {
+      const [current] = await db
+        .select({ currency: trips.currency })
+        .from(trips)
+        .where(eq(trips.id, member.tripId));
+      if (current && current.currency !== parsed.data.currency) {
+        if (member.role !== "owner")
+          return res.status(403).json({ error: "forbidden" });
+        const [row] = await db
+          .select({ n: count() })
+          .from(expenses)
+          .where(eq(expenses.tripId, member.tripId));
+        if ((row?.n ?? 0) > 0)
+          return res.status(409).json({ error: "has_expenses" });
+      }
+    }
     const [trip] = await db
       .update(trips)
       .set(parsed.data)
