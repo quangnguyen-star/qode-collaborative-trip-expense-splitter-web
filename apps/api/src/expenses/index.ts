@@ -26,6 +26,7 @@ import {
   requireMember,
   sessionTripIds,
 } from "../auth";
+import { deleteObjectQuietly, receiptKeyOf } from "../storage";
 
 type MemberRow = typeof members.$inferSelect;
 type ExpenseRow = typeof expenses.$inferSelect;
@@ -117,7 +118,7 @@ const tripLocked = (res: Response) =>
   res.status(409).json({ error: "trip_locked" });
 
 /** Resolves the caller for an /expenses/:eid route and enforces the creator-or-organizer matrix. */
-async function loadEditable(req: Request, res: Response) {
+export async function loadEditable(req: Request, res: Response) {
   if (sessionTripIds(req).length === 0) {
     res.status(401).json({ error: "unauthorized" });
     return null;
@@ -336,7 +337,9 @@ expensesRouter.patch("/expenses/:eid", async (req: Request, res: Response) => {
 expensesRouter.delete("/expenses/:eid", async (req: Request, res: Response) => {
   const ctx = await loadEditable(req, res);
   if (!ctx) return;
+  const receiptKey = await receiptKeyOf(ctx.expense.id);
   await db.delete(expenses).where(eq(expenses.id, ctx.expense.id));
+  await deleteObjectQuietly(receiptKey);
   res.status(204).end();
 });
 
