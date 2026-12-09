@@ -1,0 +1,10 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "./styles/tokens.css";
+
+/* The brand colours. The default is devfab's palette. To restyle the whole app, change
+ * this ONE line to presets/neutral.css (black and white), presets/blue.css,
+ * presets/green.css or presets/orange.css, or write your own preset. */
+@import "./styles/presets/devfab.css";
+
+@custom-variant dark (&:is(.dark *));

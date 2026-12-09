@@ -1,0 +1,138 @@
+/*
+ * Design tokens: every colour, radius and surface the UI uses, for light and dark mode.
+ * Components read these through Tailwind classes (bg-primary, text-muted-foreground,
+ * border-border...). Never write a raw colour (#hex, rgb(), bg-blue-500) in a screen:
+ * use a token, or add one here.
+ *
+ * The defaults are devfab's own "Ember" palette (fleet-dashboard design/devfab-tokens.json):
+ * warm paper page, white cards, carbon dark mode, burnt-ember primary, its status colours
+ * and the colour-blind-safe chart series. A preset imported in src/index.css can override it.
+ *
+ * --control is the fill of inputs, selects, checkboxes and outline buttons (devfab's
+ * surface-control). The page is warm paper, not white, so components/ui use bg-control
+ * where upstream shadcn/ui uses bg-transparent / bg-background.
+ */
+:root {
+  --radius: 0.625rem;
+  --background: #f6f5f2;
+  --foreground: #14171c;
+  --card: #ffffff;
+  --card-foreground: #14171c;
+  --popover: #ffffff;
+  --popover-foreground: #14171c;
+  --primary: #c2410c;
+  --primary-foreground: #ffffff;
+  --secondary: #eceae5;
+  --secondary-foreground: #14171c;
+  --muted: #eceae5;
+  --muted-foreground: #5e636b;
+  --accent: #eceae5;
+  --accent-foreground: #14171c;
+  --destructive: #b42318;
+  --success: #17672c;
+  --warning: #7f4c00;
+  --border: #dddad3;
+  --input: #8a867e;
+  --control: #ffffff;
+  --ring: #c2410c;
+  --chart-1: #56b4e9;
+  --chart-2: #e69f00;
+  --chart-3: #009e73;
+  --chart-4: #cc79a7;
+  --chart-5: #0072b2;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #14171c;
+  --sidebar-primary: #c2410c;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #eceae5;
+  --sidebar-accent-foreground: #14171c;
+  --sidebar-border: #dddad3;
+  --sidebar-ring: #c2410c;
+}
+
+.dark {
+  --background: #0e1116;
+  --foreground: #f3f4f6;
+  --card: #161a21;
+  --card-foreground: #f3f4f6;
+  --popover: #1c2129;
+  --popover-foreground: #f3f4f6;
+  --primary: #c8430e;
+  --primary-foreground: #ffffff;
+  --secondary: #232933;
+  --secondary-foreground: #f3f4f6;
+  --muted: #232933;
+  --muted-foreground: #a0a7b2;
+  --accent: #232933;
+  --accent-foreground: #f3f4f6;
+  --destructive: #f27878;
+  --success: #74cc86;
+  --warning: #e3b559;
+  --border: #343b47;
+  --input: #6a7382;
+  --control: #0e1116;
+  --ring: #ff5a1f;
+  --chart-1: #56b4e9;
+  --chart-2: #e69f00;
+  --chart-3: #009e73;
+  --chart-4: #cc79a7;
+  --chart-5: #0072b2;
+  --sidebar: #161a21;
+  --sidebar-foreground: #f3f4f6;
+  --sidebar-primary: #c8430e;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #232933;
+  --sidebar-accent-foreground: #f3f4f6;
+  --sidebar-border: #343b47;
+  --sidebar-ring: #ff5a1f;
+}
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-control: var(--control);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+}

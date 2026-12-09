@@ -1,0 +1,156 @@
+# devfab-managed: tests v2
+#
+# Tests — typecheck and unit tests for every workspace.
+#
+# This run is green by design. Each check step is soft-failed (continue-on-error), so a
+# typecheck error, a failing test or a broken install shows as a failed step in the run but
+# does not turn the run red, and GitHub sends no failure mail to the account that pushed.
+# The real result is the last step, "Devfab report": it writes devfab-ci-result.json and
+# uploads it as the artifact devfab-ci-result-<run_attempt> (kept 7 days). Read its `status`
+# ("passed", "failed" or "setup_failed"), never the run's colour. A failure is also marked
+# with a warning in the run summary. Keep the "# devfab-managed: tests v2" line first in
+# this file: Devfab keys on it to know the result is in the artifact.
+#
+# The workflow_dispatch trigger stays and takes no required input, so a dispatch with only
+# {"ref": "<branch>"} still starts a run.
+#
+# No secrets and no database: the unit tests (vitest) don't connect to Postgres, and the
+# generated API clients (packages/api-zod, packages/api-client-react) are committed, so no
+# codegen is needed before typecheck. If you add tests that need a database, add a
+# `services: postgres` block and set DATABASE_URL here. The docker build/run check is
+# build.yml; shipping an image is manual-deploy.yml.
+#
+# Each command runs under an inner `timeout` so a hang is reported as a failed step instead
+# of a cancelled job. The inner limits (install 600 s, typecheck 360 s, unit tests 420 s,
+# 1380 s in all, plus 10 s of kill grace each) must stay well under the job's 30 minutes
+# (1800 s), which leaves about 6 minutes for checkout, setup-node and the report. If you
+# raise an inner limit, raise timeout-minutes with it.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20 # matches the Dockerfile's node:20-alpine
+          cache: npm
+
+      - name: Install
+        id: install
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          D="$RUNNER_TEMP/devfab"; mkdir -p "$D"; rc=0
+          timeout -k 10 600 npm ci --no-audit --no-fund 2>&1 | tee "$D/install.log" || rc=${PIPESTATUS[0]}
+          echo "$rc" > "$D/install.rc"
+          exit "$rc"
+
+      - name: Typecheck
+        id: typecheck
+        if: steps.install.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          D="$RUNNER_TEMP/devfab"; mkdir -p "$D"; rc=0
+          timeout -k 10 360 npm run typecheck 2>&1 | tee "$D/typecheck.log" || rc=${PIPESTATUS[0]}
+          echo "$rc" > "$D/typecheck.rc"
+          exit "$rc"
+
+      - name: Unit tests
+        id: unit
+        if: steps.install.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          D="$RUNNER_TEMP/devfab"; mkdir -p "$D"; rc=0
+          timeout -k 10 420 npm test 2>&1 | tee "$D/unit.log" || rc=${PIPESTATUS[0]}
+          echo "$rc" > "$D/unit.rc"
+          exit "$rc"
+
+      - name: Devfab report
+        id: report
+        if: always()
+        shell: bash
+        env:
+          STEPS_JSON: ${{ toJSON(steps) }}
+        run: |
+          set +e
+          D="$RUNNER_TEMP/devfab"; mkdir -p "$D"
+          out="$D/devfab-ci-result.json"
+          steps='[]'; failed='[]'; status=passed
+          redact() { # mask credential-shaped strings before they reach the result file
+            sed -E -e 's/(gh[pousr]_|github_pat_|sk-|AKIA|xox[abprs]-)[A-Za-z0-9_-]{12,}/[redacted]/g' \
+              -e 's/(([Bb]earer|[Tt]oken|[Bb]asic) +)[A-Za-z0-9._~+\/=-]{12,}/\1[redacted]/g' \
+              -e 's/(([Pp]assword|[Ss]ecret|[Tt]oken|[Aa]pi[_-]?[Kk]ey|[Aa]ccess[_-]?[Kk]ey)[A-Za-z_]*[=:] *)[^ "'"'"']+/\1[redacted]/g'
+          }
+          add() { # $1 = step id, $2 = step name, $3 = "setup" for the install step
+            local outcome rc tail
+            outcome=$(jq -r --arg id "$1" '.[$id].outcome // "skipped"' <<<"$STEPS_JSON")
+            rc=null; [ -s "$D/$1.rc" ] && rc=$(cat "$D/$1.rc")
+            case "$rc" in ''|*[!0-9]*) rc=null ;; esac
+            tail=""; [ -f "$D/$1.log" ] && tail=$(tail -n 150 "$D/$1.log" | redact | tail -c 8192)
+            steps=$(jq -c --arg n "$2" --arg o "$outcome" --argjson rc "$rc" --arg t "$tail" \
+              '. + [{name: $n, outcome: $o, exit_code: $rc, log_tail: $t}]' <<<"$steps")
+            if [ "$outcome" != success ] && { [ "$outcome" != skipped ] || [ "$3" = setup ]; }; then
+              failed=$(jq -c --arg n "$2" '. + [$n]' <<<"$failed")
+              if [ "$3" = setup ]; then status=setup_failed; elif [ "$status" = passed ]; then status=failed; fi
+            fi
+          }
+          add install Install setup
+          add typecheck Typecheck
+          add unit "Unit tests"
+          jq -n --argjson steps "$steps" --argjson failed "$failed" --arg status "$status" \
+            --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" --arg ref "$GITHUB_REF" \
+            --arg event "$GITHUB_EVENT_NAME" --argjson run_id "$GITHUB_RUN_ID" \
+            --argjson run_attempt "$GITHUB_RUN_ATTEMPT" \
+            '{schema: 1, workflow: "tests", repo: $repo, sha: $sha, ref: $ref, event: $event,
+              run_id: $run_id, run_attempt: $run_attempt, status: $status, steps: $steps,
+              failed_steps: $failed}' > "$out"
+          summary="$D/summary.md"
+          {
+            echo "### Devfab CI result: $status"
+            echo
+            echo "| Step | Outcome | Exit code |"
+            echo "|---|---|---|"
+            jq -r '.steps[] | "| \(.name) | \(.outcome) | \(.exit_code // "-") |"' "$out"
+            if [ "$status" != passed ]; then
+              echo
+              echo "Warning: Failed: $(jq -r '.failed_steps | join(", ")' "$out"). Devfab is fixing it, no action needed."
+            fi
+          } > "$summary"
+          cat "$summary" >> "$GITHUB_STEP_SUMMARY"
+          cat "$summary"
+          if [ "$status" != passed ]; then
+            echo "::warning title=Devfab CI result::Failed: $(jq -r '.failed_steps | join(", ")' "$out"). Devfab is fixing it, no action needed."
+          fi
+          exit 0
+
+      - name: Devfab report upload
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: devfab-ci-result-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/devfab/devfab-ci-result.json
+          retention-days: 7
+          if-no-files-found: warn

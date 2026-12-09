@@ -1,0 +1,3 @@
+/* Brand preset: devfab (the default). The base tokens in styles/tokens.css already are
+ * devfab's Ember palette, so this file is empty on purpose: swap the import in
+ * src/index.css for neutral.css, blue.css, green.css or orange.css to change the look. */
