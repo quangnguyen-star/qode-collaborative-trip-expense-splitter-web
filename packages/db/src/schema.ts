@@ -1,5 +1,5 @@
 import { createInsertSchema, createSelectSchema } from "drizzle-zod";
-import { bigint, integer, pgTable, primaryKey, smallint, text, timestamp, check } from "drizzle-orm/pg-core";
+import { bigint, boolean, index, integer, jsonb, pgTable, primaryKey, smallint, text, timestamp, check } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
 // Schema is applied with `db:push` at startup; no migration files are committed.
@@ -25,6 +25,10 @@ export const members = pgTable("members", {
   role: text("role", { enum: ["owner", "member"] }).notNull(),
   sessionSecretHash: text("session_secret_hash").notNull(),
   removedAt: timestamp("removed_at", { withTimezone: true }),
+  // Never returned by trip/member responses; only the notification prefs endpoints read it.
+  email: text("email"),
+  digestEnabled: boolean("digest_enabled").notNull().default(false),
+  lastDigestAt: timestamp("last_digest_at", { withTimezone: true }),
   createdAt: createdAt(),
 });
 
@@ -115,6 +119,20 @@ export const payments = pgTable("payments", {
   createdAt: createdAt(),
 });
 
+export const activityEvents = pgTable(
+  "activity_events",
+  {
+    id: text("id").primaryKey(),
+    tripId: text("trip_id").notNull().references(() => trips.id),
+    actorId: text("actor_id"),
+    actorName: text("actor_name").notNull(),
+    type: text("type").notNull(),
+    data: jsonb("data").$type<Record<string, unknown>>().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("activity_events_trip_created_idx").on(t.tripId, t.createdAt.desc(), t.id)],
+);
+
 // Zod schemas derived from the tables — keeps DB and validation in lockstep.
 export const insertTripSchema = createInsertSchema(trips);
 export const selectTripSchema = createSelectSchema(trips);
@@ -132,3 +150,5 @@ export const insertExpenseShareSchema = createInsertSchema(expenseShares);
 export const selectExpenseShareSchema = createSelectSchema(expenseShares);
 export const insertPaymentSchema = createInsertSchema(payments);
 export const selectPaymentSchema = createSelectSchema(payments);
+export const insertActivityEventSchema = createInsertSchema(activityEvents);
+export const selectActivityEventSchema = createSelectSchema(activityEvents);
