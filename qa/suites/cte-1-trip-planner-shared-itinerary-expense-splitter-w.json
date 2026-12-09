@@ -1,0 +1,1237 @@
+{
+  "schema_version": "1.1.0",
+  "run_id": "trip-planner",
+  "config": {
+    "base_url": "http://localhost:5000",
+    "parallelism": 1,
+    "video": "fail",
+    "default_timeout_ms": 15000
+  },
+  "namespace": {
+    "run_id": "trip-planner",
+    "email": "qa+trip-planner@gomu.ai",
+    "tag": "QA RUN trip-planner"
+  },
+  "scenarios": [
+    {
+      "name": "A visitor sees the landing page, starts a trip and gets an invite link",
+      "tags": [
+        "CTE-6",
+        "AC-7",
+        "AC-1",
+        "AC-1.1",
+        "AC-1.2"
+      ],
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the landing page signed out",
+          "url": "/"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the landing page explains the product",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "role",
+              "role": "heading",
+              "name": "Plan the trip together. Split the costs fairly."
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "name the trip",
+          "target": {
+            "by": "label",
+            "name": "Trip name"
+          },
+          "value": "Trip {{run_id}}"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "enter the organizer name",
+          "target": {
+            "by": "label",
+            "name": "Your name"
+          },
+          "value": "Owner {{run_id}}"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "set the currency",
+          "target": {
+            "by": "label",
+            "name": "Currency (3-letter code)"
+          },
+          "value": "EUR"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "submit the start form",
+          "target": {
+            "by": "role",
+            "role": "button",
+            "name": "Start a trip"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the trip workspace opens",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/itinerary"
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the workspace shows the new trip name",
+          "expected": {
+            "kind": "text_present",
+            "text": "Trip {{run_id}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the invite link is shown",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "invite-link"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "copy the invite link",
+          "target": {
+            "by": "testid",
+            "name": "copy-invite"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the creator's trips back",
+          "method": "GET",
+          "api_path": "/api/trips",
+          "capture": {
+            "trip_name": "$.trips[0].trip.name"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the trip was stored with its name",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "trip_name",
+            "value": "Trip {{run_id}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "A friend joins by invite link and a non-member cannot read a trip",
+      "tags": [
+        "CTE-7",
+        "AC-2"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "a non-member cannot read another trip",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_OTHER_TRIP_ID}}",
+          "status": 403
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the invite",
+          "method": "GET",
+          "api_path": "/api/invites/{{secret:QA_SEED_INVITE_TOKEN}}",
+          "capture": {
+            "invite_trip": "$.tripName"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the invite is for the seeded trip",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "invite_trip",
+            "value": "{{secret:QA_SEED_TRIP_NAME}}"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the invite link",
+          "url": "/join/{{secret:QA_SEED_INVITE_TOKEN}}"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "enter a display name",
+          "target": {
+            "by": "testid",
+            "name": "display-name"
+          },
+          "value": "Friend {{run_id}}"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "join the trip",
+          "target": {
+            "by": "testid",
+            "name": "join-submit"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the friend lands in the trip workspace",
+          "expected": {
+            "kind": "url_contains",
+            "url": "/itinerary"
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "the new member can read the trip",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}",
+          "capture": {
+            "members": "$.members"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "count members named Friend",
+          "from_capture": "members",
+          "expr": "[.[] | select(.displayName | startswith(\"Friend\"))] | length",
+          "capture": {
+            "friend_count": "$"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the friend is a member",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "friend_count",
+            "value": "1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "A member adds an activity to the itinerary",
+      "tags": [
+        "CTE-7",
+        "AC-3"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the itinerary",
+          "url": "/trips/{{secret:QA_SEED_TRIP_ID}}/itinerary"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "open the add item dialog",
+          "target": {
+            "by": "testid",
+            "name": "add-item"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "title the activity",
+          "target": {
+            "by": "testid",
+            "name": "item-title"
+          },
+          "value": "Hike {{run_id}}"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "save the activity",
+          "target": {
+            "by": "testid",
+            "name": "item-submit"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the activity is listed",
+          "expected": {
+            "kind": "text_present",
+            "text": "Hike {{run_id}}"
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the items back",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/items",
+          "capture": {
+            "items": "$.items"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "pick the activity's kind",
+          "from_capture": "items",
+          "expr": "[.[] | select(.title | startswith(\"Hike\"))][0].kind",
+          "capture": {
+            "kind": "$"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "it is stored as an activity",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "kind",
+            "value": "activity"
+          }
+        }
+      ]
+    },
+    {
+      "name": "A member adds a restaurant with a booking link",
+      "tags": [
+        "CTE-7",
+        "AC-3"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the itinerary",
+          "url": "/trips/{{secret:QA_SEED_TRIP_ID}}/itinerary"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "open the add item dialog",
+          "target": {
+            "by": "testid",
+            "name": "add-item"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "select",
+          "intent": "choose the restaurant type",
+          "target": {
+            "by": "label",
+            "name": "Type"
+          },
+          "value": "restaurant"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "title the restaurant",
+          "target": {
+            "by": "testid",
+            "name": "item-title"
+          },
+          "value": "Dinner {{run_id}}"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "add the booking link",
+          "target": {
+            "by": "testid",
+            "name": "item-link-url"
+          },
+          "value": "https://example.com/book-{{run_id}}"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "save the restaurant",
+          "target": {
+            "by": "testid",
+            "name": "item-submit"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the restaurant is listed",
+          "expected": {
+            "kind": "text_present",
+            "text": "Dinner {{run_id}}"
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the items back",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/items",
+          "capture": {
+            "items": "$.items"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "pick the restaurant's link url",
+          "from_capture": "items",
+          "expr": "[.[] | select(.title | startswith(\"Dinner\"))][0].links[0].url",
+          "capture": {
+            "link_url": "$"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the booking link was stored",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "link_url",
+            "value": "https://example.com/book-{{run_id}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Members vote, change a vote, and the totals update",
+      "tags": [
+        "CTE-7",
+        "AC-4"
+      ],
+      "session": true,
+      "setup": [
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "add an item to vote on",
+          "method": "POST",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/items",
+          "body": {
+            "kind": "activity",
+            "title": "Vote {{run_id}}"
+          },
+          "status": 201,
+          "capture": {
+            "item_id": "$.item.id"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the itinerary",
+          "url": "/trips/{{secret:QA_SEED_TRIP_ID}}/itinerary"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the item is listed",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "item-{{item_id}}"
+            }
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "upvote the item",
+          "target": {
+            "by": "testid",
+            "name": "vote-up-{{item_id}}"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the items",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/items",
+          "capture": {
+            "items": "$.items"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "pick the up count",
+          "from_capture": "items",
+          "expr": "[.[] | select(.id == \"{{item_id}}\")][0].upCount",
+          "capture": {
+            "up": "$"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "one upvote",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "up",
+            "value": "1"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "change the vote to down",
+          "target": {
+            "by": "testid",
+            "name": "vote-down-{{item_id}}"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the items after the change",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/items",
+          "capture": {
+            "items2": "$.items"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "pick the up count",
+          "from_capture": "items2",
+          "expr": "[.[] | select(.id == \"{{item_id}}\")][0].upCount",
+          "capture": {
+            "up2": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "pick the down count",
+          "from_capture": "items2",
+          "expr": "[.[] | select(.id == \"{{item_id}}\")][0].downCount",
+          "capture": {
+            "down2": "$"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the upvote is gone",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "up2",
+            "value": "0"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "one downvote is recorded",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "down2",
+            "value": "1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "A member logs an equally split expense",
+      "tags": [
+        "CTE-7",
+        "AC-5"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the expenses page",
+          "url": "/trips/{{secret:QA_SEED_TRIP_ID}}/expenses"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "describe the expense",
+          "target": {
+            "by": "testid",
+            "name": "expense-description"
+          },
+          "value": "Taxi {{run_id}}"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "enter the amount",
+          "target": {
+            "by": "testid",
+            "name": "expense-amount"
+          },
+          "value": "30.00"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "save the expense",
+          "target": {
+            "by": "testid",
+            "name": "expense-submit"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the expense is listed",
+          "expected": {
+            "kind": "text_present",
+            "text": "Taxi {{run_id}}"
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the expenses back",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "capture": {
+            "expenses": "$.expenses"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "pick the expense total",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.description | startswith(\"Taxi\"))][0].amountCents",
+          "capture": {
+            "total": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "sum the shares",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.description | startswith(\"Taxi\"))][0].shares | map(.shareCents) | add",
+          "capture": {
+            "share_sum": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "pick the split mode",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.description | startswith(\"Taxi\"))][0].splitMode",
+          "capture": {
+            "mode": "$"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the total is stored",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "total",
+            "value": "3000"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the shares add up to the total",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "share_sum",
+            "value": "3000"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the split is equal",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "mode",
+            "value": "equal"
+          }
+        }
+      ]
+    },
+    {
+      "name": "A member logs an expense split by exact amounts",
+      "tags": [
+        "CTE-7",
+        "AC-5"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the expenses page",
+          "url": "/trips/{{secret:QA_SEED_TRIP_ID}}/expenses"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "choose exact amounts",
+          "target": {
+            "by": "role",
+            "role": "radio",
+            "name": "Exact amounts"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "describe the expense",
+          "target": {
+            "by": "testid",
+            "name": "expense-description"
+          },
+          "value": "Museum {{run_id}}"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "enter the amount",
+          "target": {
+            "by": "testid",
+            "name": "expense-amount"
+          },
+          "value": "20.00"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "the organizer's share",
+          "target": {
+            "by": "testid",
+            "name": "expense-split-amount-{{secret:QA_SEED_OWNER_MEMBER_ID}}"
+          },
+          "value": "5.00"
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "the guest's share",
+          "target": {
+            "by": "testid",
+            "name": "expense-split-amount-{{secret:QA_SEED_GUEST_MEMBER_ID}}"
+          },
+          "value": "15.00"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "save the expense",
+          "target": {
+            "by": "testid",
+            "name": "expense-submit"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the expense is listed",
+          "expected": {
+            "kind": "text_present",
+            "text": "Museum {{run_id}}"
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the expenses back",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "capture": {
+            "expenses": "$.expenses"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "list the shares",
+          "from_capture": "expenses",
+          "expr": "[.[] | select(.description | startswith(\"Museum\"))][0].shares | map(.shareCents) | sort | join(\",\")",
+          "capture": {
+            "shares": "$"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the exact shares are stored",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "shares",
+            "value": "500,1500"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Marking a transfer paid updates the balances",
+      "tags": [
+        "CTE-7",
+        "AC-6"
+      ],
+      "session": true,
+      "setup": [
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "log an expense the guest owes part of",
+          "method": "POST",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "body": {
+            "description": "Dinner split {{run_id}}",
+            "amountCents": 2000,
+            "paidBy": "{{secret:QA_SEED_OWNER_MEMBER_ID}}",
+            "splitMode": "exact",
+            "shares": [
+              {
+                "memberId": "{{secret:QA_SEED_OWNER_MEMBER_ID}}",
+                "shareCents": 500
+              },
+              {
+                "memberId": "{{secret:QA_SEED_GUEST_MEMBER_ID}}",
+                "shareCents": 1500
+              }
+            ]
+          },
+          "status": 201
+        }
+      ],
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open settle up",
+          "url": "/trips/{{secret:QA_SEED_TRIP_ID}}/settle"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the balances table is shown",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "balances-table"
+            }
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the guest's transfer to the organizer is suggested",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "mark-paid-{{secret:QA_SEED_GUEST_MEMBER_ID}}-{{secret:QA_SEED_OWNER_MEMBER_ID}}"
+            }
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "mark the transfer paid",
+          "target": {
+            "by": "testid",
+            "name": "mark-paid-{{secret:QA_SEED_GUEST_MEMBER_ID}}-{{secret:QA_SEED_OWNER_MEMBER_ID}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the paid transfer disappears",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "testid",
+              "name": "mark-paid-{{secret:QA_SEED_GUEST_MEMBER_ID}}-{{secret:QA_SEED_OWNER_MEMBER_ID}}"
+            }
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the balances",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/balances",
+          "capture": {
+            "balances": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "the guest's net balance",
+          "from_capture": "balances",
+          "expr": ".net[\"{{secret:QA_SEED_GUEST_MEMBER_ID}}\"]",
+          "capture": {
+            "guest_net": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "count transfers still owed by the guest",
+          "from_capture": "balances",
+          "expr": "[.transfers[] | select(.from == \"{{secret:QA_SEED_GUEST_MEMBER_ID}}\")] | length",
+          "capture": {
+            "guest_transfers": "$"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the guest is square",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "guest_net",
+            "value": "0"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "no transfer from the guest remains",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "guest_transfers",
+            "value": "0"
+          }
+        }
+      ]
+    },
+    {
+      "name": "The organizer edits an expense and the balances change",
+      "tags": [
+        "CTE-12",
+        "AC-5",
+        "AC-6"
+      ],
+      "session": true,
+      "setup": [
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "log an expense to edit",
+          "method": "POST",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "body": {
+            "description": "Fuel {{run_id}}",
+            "amountCents": 2000,
+            "paidBy": "{{secret:QA_SEED_OWNER_MEMBER_ID}}",
+            "splitMode": "exact",
+            "shares": [
+              {
+                "memberId": "{{secret:QA_SEED_OWNER_MEMBER_ID}}",
+                "shareCents": 500
+              },
+              {
+                "memberId": "{{secret:QA_SEED_GUEST_MEMBER_ID}}",
+                "shareCents": 1500
+              }
+            ]
+          },
+          "status": 201,
+          "capture": {
+            "expense_id": "$.expense.id"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the expenses page",
+          "url": "/trips/{{secret:QA_SEED_TRIP_ID}}/expenses"
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the balances before the edit",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/balances",
+          "capture": {
+            "before": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "the guest's balance before",
+          "from_capture": "before",
+          "expr": ".net[\"{{secret:QA_SEED_GUEST_MEMBER_ID}}\"]",
+          "capture": {
+            "net_before": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "open the expense's edit form",
+          "target": {
+            "by": "testid",
+            "name": "expense-edit-{{expense_id}}"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "fill",
+          "intent": "raise the amount",
+          "target": {
+            "by": "testid",
+            "name": "expense-{{expense_id}}-amount"
+          },
+          "value": "40.00"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "split it equally",
+          "target": {
+            "by": "testid",
+            "name": "expense-{{expense_id}}-split-equal"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "save the change",
+          "target": {
+            "by": "testid",
+            "name": "expense-save"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the edit form closes",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "testid",
+              "name": "expense-edit-form-{{expense_id}}"
+            }
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the balances after the edit",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/balances",
+          "capture": {
+            "after": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "the guest's balance change",
+          "from_capture": "after",
+          "expr": ".net[\"{{secret:QA_SEED_GUEST_MEMBER_ID}}\"] - $b",
+          "capture": {
+            "net_change": "$"
+          },
+          "vars": {
+            "b": "net_before"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the guest now owes 5.00 more (share 15.00 became 20.00)",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "net_change",
+            "value": "-500"
+          }
+        }
+      ]
+    },
+    {
+      "name": "The organizer locks the trip and a new expense is refused",
+      "tags": [
+        "CTE-12",
+        "AC-5"
+      ],
+      "session": true,
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open the expenses page",
+          "url": "/trips/{{secret:QA_SEED_TRIP_ID}}/expenses"
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "lock the trip",
+          "target": {
+            "by": "testid",
+            "name": "lock-toggle"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the locked banner is shown",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "trip-locked-banner"
+            }
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the form explains the lock",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "expense-locked-message"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "a new expense is refused",
+          "method": "POST",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "body": {
+            "description": "Late {{run_id}}",
+            "amountCents": 1000,
+            "paidBy": "{{secret:QA_SEED_OWNER_MEMBER_ID}}",
+            "splitMode": "exact",
+            "shares": [
+              {
+                "memberId": "{{secret:QA_SEED_OWNER_MEMBER_ID}}",
+                "shareCents": 1000
+              }
+            ]
+          },
+          "status": 409,
+          "capture": {
+            "refusal": "$.error"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the refusal says the trip is locked",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "refusal",
+            "value": "trip_locked"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the trip back",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}",
+          "capture": {
+            "locked": "$.trip.locked"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the trip is locked",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "locked",
+            "value": "true"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "unlock the trip again",
+          "target": {
+            "by": "testid",
+            "name": "lock-toggle"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the banner is gone",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "testid",
+              "name": "trip-locked-banner"
+            }
+          },
+          "timeout_ms": 20000
+        }
+      ]
+    }
+  ]
+}
