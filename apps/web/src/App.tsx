@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 import { Route, Switch } from "wouter";
 import { LoadingState } from "@/components/layout/states";
+import ActivityPage from "./pages/ActivityPage";
 import ExpensesPage from "./pages/ExpensesPage";
 import ItineraryPage from "./pages/ItineraryPage";
 import JoinPage from "./pages/JoinPage";
@@ -20,6 +21,7 @@ export default function App() {
         <Route path="/trips/:id/itinerary">{(p) => <ItineraryPage tripId={p.id} />}</Route>
         <Route path="/trips/:id/expenses">{(p) => <ExpensesPage tripId={p.id} />}</Route>
         <Route path="/trips/:id/settle">{(p) => <SettlePage tripId={p.id} />}</Route>
+        <Route path="/trips/:id/activity">{(p) => <ActivityPage tripId={p.id} />}</Route>
         {ExampleRoutes && <Route path="/examples/*?" component={ExampleRoutes} />}
         <Route>
           <div className="p-8 text-muted-foreground">Page not found.</div>

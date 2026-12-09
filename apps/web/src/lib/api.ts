@@ -1,4 +1,5 @@
 import type {
+  ActivityPage,
   Balances,
   CreateExpenseRequest,
   CreateItemRequest,
@@ -11,11 +12,14 @@ import type {
   Item,
   JoinTripRequest,
   JoinTripResponse,
+  NotificationPrefs,
   Payment,
   Receipt,
+  SendSummaryResponse,
+  UpdateNotificationPrefsRequest,
   VoteRequest,
 } from "@scaffold/shared";
-import { ApiError } from "@/features/trip/useTrip";
+import { ApiError, request } from "@/features/trip/useTrip";
 
 // Set VITE_API_MOCK=true to run the client against canned responses until the API lands.
 const MOCK = import.meta.env.VITE_API_MOCK === "true";
@@ -116,6 +120,18 @@ const live = {
   getBalances: (tripId: string) => send<Balances>("GET", `/api/trips/${tripId}/balances`),
   createPayment: (tripId: string, req: CreatePaymentRequest) =>
     send<{ payment: Payment }>("POST", `/api/trips/${tripId}/payments`, req).then((r) => r.payment),
+  listActivity: (tripId: string, opts: { limit?: number; before?: string | null } = {}) => {
+    const qs = new URLSearchParams();
+    if (opts.limit) qs.set("limit", String(opts.limit));
+    if (opts.before) qs.set("before", opts.before);
+    const query = qs.toString();
+    return request<ActivityPage>("GET", `/api/trips/${tripId}/activity${query ? `?${query}` : ""}`);
+  },
+  getNotifications: (tripId: string) => request<NotificationPrefs>("GET", `/api/trips/${tripId}/notifications`),
+  updateNotifications: (tripId: string, req: UpdateNotificationPrefsRequest) =>
+    request<NotificationPrefs>("PUT", `/api/trips/${tripId}/notifications`, req),
+  sendSummary: (tripId: string) =>
+    request<SendSummaryResponse>("POST", `/api/trips/${tripId}/notifications/send-summary`),
 };
 
 const mock: typeof live = {
@@ -160,6 +176,10 @@ const mock: typeof live = {
     tripId,
     createdAt: NOW,
   }),
+  listActivity: async () => ({ events: [], nextCursor: null }),
+  getNotifications: async () => ({ email: null, dailySummary: false }),
+  updateNotifications: async (_tripId, req) => ({ email: req.email, dailySummary: req.dailySummary }),
+  sendSummary: async () => ({ sent: false, eventCount: 0 }),
 };
 
 // Typed API client. Types come from @scaffold/shared, so a contract change

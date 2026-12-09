@@ -1,4 +1,4 @@
-import { Home, ListChecks, Receipt, Scale, type LucideIcon } from "lucide-react";
+import { Activity, Home, ListChecks, Receipt, Scale, type LucideIcon } from "lucide-react";
 
 // The app's name, locale and navigation. Every layout reads its links from here, so adding
 // a page = adding its route in App.tsx AND an entry below.
@@ -21,13 +21,15 @@ export const routes = {
   itinerary: (tripId: string) => `/trips/${tripId}/itinerary`,
   expenses: (tripId: string) => `/trips/${tripId}/expenses`,
   settle: (tripId: string) => `/trips/${tripId}/settle`,
+  activity: (tripId: string) => `/trips/${tripId}/activity`,
 };
 
-// The signed-in trip area: three sections, one top-bar link each.
+// The signed-in trip area: four sections, one top-bar link each.
 export function tripNavigation(tripId: string): NavItem[] {
   return [
     { title: "Itinerary", href: routes.itinerary(tripId), icon: ListChecks },
     { title: "Expenses", href: routes.expenses(tripId), icon: Receipt },
     { title: "Settle up", href: routes.settle(tripId), icon: Scale },
+    { title: "Activity", href: routes.activity(tripId), icon: Activity },
   ];
 }
