@@ -9,6 +9,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { memberName, useTrip } from "@/features/trip/useTrip";
 import { TripLayout } from "@/layout/TripLayout";
+import { site } from "@/config/site";
+import { minorToMajor } from "@/features/expenses/money";
 import { api } from "@/lib/api";
 import { formatMoney } from "@/lib/format";
 
@@ -26,11 +28,11 @@ export default function SettlePage({ tripId }: { tripId: string }) {
   });
 
   const currency = trip.data?.trip.currency;
-  const money = (cents: number) => formatMoney(cents / 100, { currency });
+  const money = (cents: number) => formatMoney(minorToMajor(cents, currency ?? site.currency), { currency });
 
   return (
     <TripLayout tripId={tripId}>
-      <PageHeader title="Settle up" description="The fewest payments that square everyone up." />
+      <PageHeader title="Settle up" description={`Balances and payments in ${currency ?? site.currency}, the trip currency.`} />
       {trip.isLoading || balances.isLoading ? (
         <LoadingState rows={4} label="Loading balances" />
       ) : trip.isError || balances.isError || !trip.data || !balances.data ? (

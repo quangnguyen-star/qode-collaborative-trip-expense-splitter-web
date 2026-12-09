@@ -11,6 +11,8 @@ import { handleMutationError, memberName, refreshTrip, request, type TripDetail 
 import { formatDate, formatMoney } from "@/lib/format";
 import { canEditExpense } from "@/lib/permissions";
 import { ExpenseForm } from "./ExpenseForm";
+import { minorToMajor } from "./money";
+import { ReceiptControl } from "./ReceiptControl";
 
 export function ExpenseList({ tripId, detail, expenses }: { tripId: string; detail: TripDetail; expenses: ExpenseWithPermission[] }) {
   const client = useQueryClient();
@@ -39,9 +41,17 @@ export function ExpenseList({ tripId, detail, expenses }: { tripId: string; deta
                     Paid by {memberName(detail.members, e.paidBy)} on {formatDate(e.createdAt)}
                   </p>
                   <Badge variant="secondary">{e.splitMode === "equal" ? "Split equally" : "Exact amounts"}</Badge>
+                  <ReceiptControl tripId={tripId} expense={e} />
                 </div>
                 <div className="flex flex-col items-end gap-2">
-                  <p className="font-medium tabular-nums">{formatMoney(e.amountCents / 100, { currency })}</p>
+                  <p className="font-medium tabular-nums" data-testid={`expense-amount-${e.id}`}>
+                    {formatMoney(minorToMajor(e.amountCents, e.baseCurrency), { currency: e.baseCurrency })}
+                  </p>
+                  {e.currency !== e.baseCurrency ? (
+                    <p className="text-sm text-muted-foreground tabular-nums" data-testid={`expense-original-${e.id}`}>
+                      {formatMoney(minorToMajor(e.originalAmountCents, e.currency), { currency: e.currency })} at {e.fxRate}
+                    </p>
+                  ) : null}
                   {canEditExpense(e) ? (
                     <div className="flex gap-1">
                       <Button

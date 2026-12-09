@@ -12,8 +12,10 @@ import type {
   JoinTripRequest,
   JoinTripResponse,
   Payment,
+  Receipt,
   VoteRequest,
 } from "@scaffold/shared";
+import { ApiError } from "@/features/trip/useTrip";
 
 // Set VITE_API_MOCK=true to run the client against canned responses until the API lands.
 const MOCK = import.meta.env.VITE_API_MOCK === "true";
@@ -31,6 +33,29 @@ function send<T>(method: string, path: string, body?: unknown): Promise<T> {
     body: body === undefined ? undefined : JSON.stringify(body),
   }).then((r) => toJson<T>(r));
 }
+
+// Multipart upload; the browser sets the boundary, so no Content-Type header here.
+async function uploadReceiptFile(expenseId: string, file: File): Promise<Receipt> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch(`/api/expenses/${expenseId}/receipt`, { method: "POST", credentials: "include", body: form });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new ApiError(res.status, data?.error ?? null);
+  }
+  const data = (await res.json()) as { receipt?: Receipt } & Partial<Receipt>;
+  return data.receipt ?? { name: data.name ?? file.name, mime: data.mime ?? file.type, size: data.size ?? file.size };
+}
+
+async function deleteReceiptFile(expenseId: string): Promise<void> {
+  const res = await fetch(`/api/expenses/${expenseId}/receipt`, { method: "DELETE", credentials: "include" });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new ApiError(res.status, data?.error ?? null);
+  }
+}
+
+export const receiptUrl = (expenseId: string) => `/api/expenses/${expenseId}/receipt`;
 
 const MOCK_TRIP_ID = "00000000-0000-4000-8000-000000000001";
 const MOCK_MEMBER_ID = "00000000-0000-4000-8000-000000000002";
@@ -86,6 +111,8 @@ const live = {
   listExpenses: (tripId: string) => send<{ expenses: Expense[] }>("GET", `/api/trips/${tripId}/expenses`).then((r) => r.expenses),
   createExpense: (tripId: string, req: CreateExpenseRequest) =>
     send<{ expense: Expense }>("POST", `/api/trips/${tripId}/expenses`, req).then((r) => r.expense),
+  uploadReceipt: uploadReceiptFile,
+  deleteReceipt: deleteReceiptFile,
   getBalances: (tripId: string) => send<Balances>("GET", `/api/trips/${tripId}/balances`),
   createPayment: (tripId: string, req: CreatePaymentRequest) =>
     send<{ payment: Payment }>("POST", `/api/trips/${tripId}/payments`, req).then((r) => r.payment),
@@ -124,6 +151,8 @@ const mock: typeof live = {
     createdAt: NOW,
     shares: req.shares,
   }),
+  uploadReceipt: async (_expenseId, file) => ({ name: file.name, mime: file.type, size: file.size }),
+  deleteReceipt: async () => undefined,
   getBalances: async () => ({ net: {}, transfers: [] }),
   createPayment: async (tripId, req) => ({
     ...req,
