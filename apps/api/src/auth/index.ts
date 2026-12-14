@@ -18,7 +18,7 @@ const COOKIE_MAX_AGE_MS = 180 * 24 * 60 * 60 * 1000;
 /** The key the container's entrypoint generates when it is started without SESSION_SECRET. */
 function generatedKey(): string | undefined {
   try {
-    return readFileSync(process.env.SESSION_SECRET_FILE ?? "/tmp/session-secret", "utf8").trim() || undefined;
+    return readFileSync(process.env.SESSION_SECRET_FILE ?? "/app/.session-secret", "utf8").trim() || undefined;
   } catch {
     return undefined;
   }
