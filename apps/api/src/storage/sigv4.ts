@@ -21,6 +21,12 @@ const amzDate = (d: Date) => d.toISOString().replace(/[:-]|\.\d{3}/g, "");
 const encodeRfc3986 = (s: string) =>
   encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 
+/** SigV4 requires code-unit order; localeCompare would break signatures. */
+function compareBytewise(a: string, b: string): number {
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
+}
+
 /** Signs an S3 request (AWS Signature Version 4, header based). */
 export function signV4(input: SignInput) {
   const service = input.service ?? "s3";
@@ -32,7 +38,7 @@ export function signV4(input: SignInput) {
   all["x-amz-content-sha256"] = input.payloadHash;
   all["x-amz-date"] = stamp;
 
-  const names = Object.keys(all).sort();
+  const names = Object.keys(all).sort(compareBytewise);
   const canonicalHeaders = names.map((n) => `${n}:${all[n]}\n`).join("");
   const signedHeaders = names.join(";");
   const query = [...input.url.searchParams.entries()]

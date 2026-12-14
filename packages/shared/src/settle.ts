@@ -5,6 +5,12 @@ export interface Transfer {
   amount: number;
 }
 
+/** Code-unit ordering (same as the default sort), locale-independent. */
+function compareIds(a: string, b: string): number {
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
+}
+
 /**
  * Reduce net balances (positive = is owed, negative = owes, integer cents) to
  * a short list of transfers. Greedily pairs the largest creditor with the
@@ -14,7 +20,7 @@ export interface Transfer {
 export function simplifyDebts(net: Record<string, number>): Transfer[] {
   const creditors: { id: string; amount: number }[] = [];
   const debtors: { id: string; amount: number }[] = [];
-  for (const id of Object.keys(net).sort()) {
+  for (const id of Object.keys(net).sort(compareIds)) {
     const balance = net[id];
     if (balance > 0) creditors.push({ id, amount: balance });
     else if (balance < 0) debtors.push({ id, amount: -balance });
@@ -49,7 +55,7 @@ export function splitEqual(
   if (!Number.isInteger(amount) || amount < 0) {
     throw new Error("amount must be a non-negative integer number of cents");
   }
-  const ids = [...new Set(memberIds)].sort();
+  const ids = [...new Set(memberIds)].sort(compareIds);
   if (ids.length === 0) throw new Error("at least one member is required");
 
   const base = Math.floor(amount / ids.length);
