@@ -1,0 +1,298 @@
+{
+  "schema_version": "1.1.0",
+  "run_id": "security",
+  "config": {
+    "base_url": "http://localhost:5000",
+    "parallelism": 1,
+    "video": "fail",
+    "default_timeout_ms": 15000
+  },
+  "namespace": {
+    "run_id": "security",
+    "email": "qa+security@gomu.ai",
+    "tag": "QA RUN security"
+  },
+  "_untested": {
+    "CTE-28 (session secret file moved out of the shared temp directory)": "Only the default path of the server's session secret file changed (apps/api/src/auth/index.ts and the container entrypoint script); it is read at boot and no route or screen creates or exposes a temp file, so no user flow reaches it.",
+    "apps/api/src/storage/sigv4.ts": "CTE-27 sorts SigV4 header names with an explicit comparator; the signature is only checked by a real S3 endpoint, which QA does not run (qa/SUITES.md section 9)."
+  },
+  "scenarios": [
+    {
+      "name": "An odd-cent equal split gives the extra cent to the lowest member id and the balances move by the shares",
+      "tags": [
+        "CTE-27",
+        "AC-1"
+      ],
+      "session": true,
+      "setup": [
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the trip the expense goes into",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}",
+          "capture": {
+            "trip_info": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the balances before the expense",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/balances",
+          "capture": {
+            "bal_before": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "build the odd-cent equal-split expense request",
+          "from_capture": "trip_info",
+          "expr": "{description: \"Odd split {{run_id}}\", amountCents: 1001, paidBy: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", splitMode: \"equal\", shares: [{memberId: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", shareCents: 0}, {memberId: \"{{secret:QA_SEED_GUEST_MEMBER_ID}}\", shareCents: 0}]}",
+          "capture": {
+            "expense_body": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "log the expense the owner paid for both members",
+          "method": "POST",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "body_capture": "expense_body",
+          "status": 201,
+          "capture": {
+            "exp_shares": "$.expense.shares"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open Settle up",
+          "url": "/trips/{{secret:QA_SEED_TRIP_ID}}/settle"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the balances table is shown",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "balances-table"
+            }
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the guest's balance row is shown",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "balance-amount-{{secret:QA_SEED_GUEST_MEMBER_ID}}"
+            }
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "check the member with the lowest id got the extra cent",
+          "from_capture": "exp_shares",
+          "expr": "(sort_by(.memberId) | .[0]) as $low | if $low.shareCents == 501 and ([.[] | .shareCents] | add) == 1001 then \"yes\" else \"no\" end",
+          "capture": {
+            "low_extra": "$"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the lowest id holds 501 cents and the shares total 1001",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "low_extra",
+            "value": "yes"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the balances after the expense",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/balances",
+          "capture": {
+            "bal_after": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "compare the balance movement with the shares",
+          "from_capture": "bal_after",
+          "expr": "([$shares[] | select(.memberId == \"{{secret:QA_SEED_GUEST_MEMBER_ID}}\")][0].shareCents) as $g | if (.net[\"{{secret:QA_SEED_GUEST_MEMBER_ID}}\"] - $before.net[\"{{secret:QA_SEED_GUEST_MEMBER_ID}}\"]) == (0 - $g) and (.net[\"{{secret:QA_SEED_OWNER_MEMBER_ID}}\"] - $before.net[\"{{secret:QA_SEED_OWNER_MEMBER_ID}}\"]) == $g then \"yes\" else \"no\" end",
+          "capture": {
+            "moved_ok": "$"
+          },
+          "vars": {
+            "shares": "exp_shares",
+            "before": "bal_before"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the guest's net fell and the owner's rose by exactly the guest's share",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "moved_ok",
+            "value": "yes"
+          }
+        }
+      ]
+    },
+    {
+      "name": "A member marks the guest-to-owner suggestion as paid and it is gone from the balances",
+      "tags": [
+        "CTE-27",
+        "AC-1"
+      ],
+      "session": true,
+      "setup": [
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the trip the expense goes into",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}",
+          "capture": {
+            "trip_info": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the balances before the expense",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/balances",
+          "capture": {
+            "bal_before": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "build the odd-cent equal-split expense request",
+          "from_capture": "trip_info",
+          "expr": "{description: \"Square up {{run_id}}\", amountCents: 100001, paidBy: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", splitMode: \"equal\", shares: [{memberId: \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\", shareCents: 0}, {memberId: \"{{secret:QA_SEED_GUEST_MEMBER_ID}}\", shareCents: 0}]}",
+          "capture": {
+            "expense_body": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "log the expense the owner paid for both members",
+          "method": "POST",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/expenses",
+          "body_capture": "expense_body",
+          "status": 201,
+          "capture": {
+            "exp_shares": "$.expense.shares"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the balances with the new suggestion",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/balances",
+          "capture": {
+            "bal_pre": "$"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "kind": "action",
+          "op": "navigate",
+          "intent": "open Settle up",
+          "url": "/trips/{{secret:QA_SEED_TRIP_ID}}/settle"
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the guest-to-owner suggestion is listed",
+          "expected": {
+            "kind": "visible",
+            "target": {
+              "by": "testid",
+              "name": "transfer-{{secret:QA_SEED_GUEST_MEMBER_ID}}-{{secret:QA_SEED_OWNER_MEMBER_ID}}"
+            }
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "action",
+          "op": "click",
+          "intent": "mark the payment as paid",
+          "target": {
+            "by": "testid",
+            "name": "mark-paid-{{secret:QA_SEED_GUEST_MEMBER_ID}}-{{secret:QA_SEED_OWNER_MEMBER_ID}}"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the paid suggestion disappears",
+          "expected": {
+            "kind": "hidden",
+            "target": {
+              "by": "testid",
+              "name": "mark-paid-{{secret:QA_SEED_GUEST_MEMBER_ID}}-{{secret:QA_SEED_OWNER_MEMBER_ID}}"
+            }
+          },
+          "timeout_ms": 20000
+        },
+        {
+          "kind": "action",
+          "op": "api",
+          "intent": "read the balances back",
+          "method": "GET",
+          "api_path": "/api/trips/{{secret:QA_SEED_TRIP_ID}}/balances",
+          "capture": {
+            "bal_post": "$"
+          }
+        },
+        {
+          "kind": "action",
+          "op": "transform",
+          "intent": "check the suggestion is gone and the guest's net rose by its amount",
+          "from_capture": "bal_post",
+          "expr": "([$pre.transfers[] | select(.from == \"{{secret:QA_SEED_GUEST_MEMBER_ID}}\" and .to == \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\")][0].amountCents) as $paid | if ([.transfers[] | select(.from == \"{{secret:QA_SEED_GUEST_MEMBER_ID}}\" and .to == \"{{secret:QA_SEED_OWNER_MEMBER_ID}}\")] | length) == 0 and .net[\"{{secret:QA_SEED_GUEST_MEMBER_ID}}\"] == ($pre.net[\"{{secret:QA_SEED_GUEST_MEMBER_ID}}\"] + $paid) then \"yes\" else \"no\" end",
+          "capture": {
+            "paid_ok": "$"
+          },
+          "vars": {
+            "pre": "bal_pre"
+          }
+        },
+        {
+          "kind": "assert",
+          "op": "assert",
+          "intent": "the suggestion is gone and the guest's balance moved by what was paid",
+          "expected": {
+            "kind": "capture_equals",
+            "capture_name": "paid_ok",
+            "value": "yes"
+          }
+        }
+      ]
+    }
+  ]
+}
