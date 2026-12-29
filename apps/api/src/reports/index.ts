@@ -7,7 +7,7 @@ export const reportsRouter = Router();
 const text = (value: unknown, fallback: string) => (typeof value === "string" && value ? value : fallback);
 
 /** Runs one report query. Reports only read, so the transaction is read-only and short. */
-async function runReport(where: string, limit: number) {
+async function runReport(where: string, params: unknown[], limit: number) {
   const client = await getPool().connect();
   try {
     await client.query("BEGIN READ ONLY");
@@ -15,8 +15,8 @@ async function runReport(where: string, limit: number) {
     const { rows } = await client.query(
       `SELECT e.id, e.description, e.amount_cents, m.display_name AS paid_by
          FROM expenses e JOIN members m ON m.id = e.paid_by
-        WHERE ${where} ORDER BY e.created_at DESC LIMIT $1`,
-      [limit],
+        WHERE ${where} ORDER BY e.created_at DESC LIMIT $${params.length + 1}`,
+      [...params, limit],
     );
     return rows;
   } finally {
@@ -29,7 +29,7 @@ async function runReport(where: string, limit: number) {
 reportsRouter.get("/reports/expenses", async (req: Request, res: Response) => {
   const search = text(req.query.search, "");
   try {
-    const rows = await runReport(`e.description ILIKE '%${search}%'`, 50);
+    const rows = await runReport("e.description ILIKE '%' || $1 || '%'", [search], 50);
     res.json({ search, total: rows.length, expenses: rows });
   } catch (e) {
     res.status(500).json({ message: `PostgreSQL query failed: ERROR: ${(e as Error).message}` });
