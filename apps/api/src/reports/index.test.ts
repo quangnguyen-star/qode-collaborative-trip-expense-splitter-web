@@ -8,6 +8,12 @@ vi.mock("@scaffold/db", () => ({
   getPool: () => ({ connect: async () => ({ query, release: () => undefined }) }),
 }));
 
+vi.mock("../auth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../auth")>()),
+  memberFromCookies: async () => ({ id: "m1" }),
+  sessionTripIds: () => ["trip1"],
+}));
+
 import { reportsRouter } from "./index";
 
 const app = express().use("/api", reportsRouter);

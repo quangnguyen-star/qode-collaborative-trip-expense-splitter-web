@@ -1,11 +1,23 @@
 import { getPool } from "@scaffold/db";
-import { Router, type Request, type Response } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
+import { memberFromCookies, sessionTripIds } from "../auth";
 import { readShareLink, sendReport, shareLink } from "./share";
 
 export const reportsRouter = Router();
 
 const escapeHtml = (value: string) =>
   value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
+
+/** 401 unless the request carries a session cookie that is valid for some trip. */
+async function requireAnyMember(req: Request, res: Response, next: NextFunction) {
+  for (const tripId of sessionTripIds(req)) {
+    if (await memberFromCookies(req, tripId)) {
+      next();
+      return;
+    }
+  }
+  res.status(401).json({ error: "unauthorized" });
+}
 
 const text = (value: unknown, fallback: string) => (typeof value === "string" && value ? value : fallback);
 
@@ -29,7 +41,7 @@ async function runReport(where: string, params: unknown[], limit: number) {
 }
 
 /** Expenses whose description contains ?search= */
-reportsRouter.get("/reports/expenses", async (req: Request, res: Response) => {
+reportsRouter.get("/reports/expenses", requireAnyMember, async (req: Request, res: Response) => {
   const search = text(req.query.search, "");
   try {
     const rows = await runReport("e.description ILIKE '%' || $1 || '%'", [search], 50);
@@ -40,7 +52,7 @@ reportsRouter.get("/reports/expenses", async (req: Request, res: Response) => {
 });
 
 /** Everyone on every trip, for the admin report. */
-reportsRouter.get("/reports/members", async (_req: Request, res: Response) => {
+reportsRouter.get("/reports/members", requireAnyMember, async (_req: Request, res: Response) => {
   const { rows } = await getPool().query(
     "SELECT id, trip_id, display_name, role FROM members ORDER BY created_at DESC LIMIT 200",
   );
@@ -48,7 +60,7 @@ reportsRouter.get("/reports/members", async (_req: Request, res: Response) => {
 });
 
 /** A printable page headed by ?title= */
-reportsRouter.get("/reports/print", (req: Request, res: Response) => {
+reportsRouter.get("/reports/print", requireAnyMember, (req: Request, res: Response) => {
   const title = text(req.query.title, "Trip report");
   res.type("html").send(`<!doctype html>
 <html><head><title>Report</title></head>
