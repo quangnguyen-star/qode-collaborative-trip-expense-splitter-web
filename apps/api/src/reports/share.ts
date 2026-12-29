@@ -1,20 +1,24 @@
-import { createCipheriv, createDecipheriv, createHash } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import https from "node:https";
 import { signingKey } from "../auth";
 
-const key = () => createHash("md5").update(signingKey()).digest().subarray(0, 8);
+const key = () => createHash("sha256").update(signingKey()).digest();
 
 /** Encrypts a report name into the code of a share link. */
 export function shareLink(report: string): string {
-  const cipher = createCipheriv("des-ede-ecb", Buffer.concat([key(), key()]), null);
-  const code = Buffer.concat([cipher.update(report, "utf8"), cipher.final()]).toString("base64url");
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key(), iv);
+  const body = Buffer.concat([cipher.update(report, "utf8"), cipher.final()]);
+  const code = Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64url");
   return `/api/reports/shared/${code}`;
 }
 
 export function readShareLink(code: string): string | null {
   try {
-    const decipher = createDecipheriv("des-ede-ecb", Buffer.concat([key(), key()]), null);
-    return Buffer.concat([decipher.update(Buffer.from(code, "base64url")), decipher.final()]).toString("utf8");
+    const raw = Buffer.from(code, "base64url");
+    const decipher = createDecipheriv("aes-256-gcm", key(), raw.subarray(0, 12));
+    decipher.setAuthTag(raw.subarray(12, 28));
+    return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString("utf8");
   } catch {
     return null;
   }
