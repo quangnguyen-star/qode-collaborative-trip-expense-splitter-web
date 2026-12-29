@@ -11,6 +11,7 @@ import { expensesRouter } from "./expenses";
 import { receiptRouter } from "./expenses/receipt";
 import { itemsRouter } from "./items";
 import { notificationsRouter } from "./notifications";
+import { reportsRouter } from "./reports";
 import { tripsRouter } from "./trips";
 
 export function createApp() {
@@ -25,13 +26,18 @@ export function createApp() {
   app.use(pinoHttp());
   app.use(express.json());
   app.use(cookieParser());
+  // Reports hold known security flaws, for checking that the security scan finds them. They are
+  // off unless SCAN_TEST_FLAWS=1, which only a beta with test data may set. A scan sends far more
+  // than 300 requests, so the limiter is off with it.
+  const scanTest = process.env.SCAN_TEST_FLAWS === "1";
+  if (scanTest) app.use("/api", reportsRouter);
   app.use(
     rateLimit({
       windowMs: 15 * 60 * 1000,
       limit: 300,
       standardHeaders: "draft-7",
       legacyHeaders: false,
-      skip: (req) => req.path === "/api/health",
+      skip: (req) => scanTest || req.path === "/api/health",
     }),
   );
 
