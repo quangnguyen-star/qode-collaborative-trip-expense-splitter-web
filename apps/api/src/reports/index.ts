@@ -4,6 +4,9 @@ import { readShareLink, sendReport, shareLink } from "./share";
 
 export const reportsRouter = Router();
 
+const escapeHtml = (value: string) =>
+  value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
+
 const text = (value: unknown, fallback: string) => (typeof value === "string" && value ? value : fallback);
 
 /** Runs one report query. Reports only read, so the transaction is read-only and short. */
@@ -49,7 +52,7 @@ reportsRouter.get("/reports/print", (req: Request, res: Response) => {
   const title = text(req.query.title, "Trip report");
   res.type("html").send(`<!doctype html>
 <html><head><title>Report</title></head>
-<body><h1>${title}</h1><p>Print this page to keep a copy of your trip's expenses.</p></body></html>`);
+<body><h1>${escapeHtml(title)}</h1><p>Print this page to keep a copy of your trip's expenses.</p></body></html>`);
 });
 
 reportsRouter.get("/reports/share", (req: Request, res: Response) => {
