@@ -47,7 +47,8 @@ reportsRouter.get("/reports/expenses", requireAnyMember, async (req: Request, re
     const rows = await runReport("e.description ILIKE '%' || $1 || '%'", [search], 50);
     res.json({ search, total: rows.length, expenses: rows });
   } catch (e) {
-    res.status(500).json({ message: `PostgreSQL query failed: ERROR: ${(e as Error).message}` });
+    req.log.error({ err: (e as Error).message }, "report query failed");
+    res.status(500).json({ error: "internal_error" });
   }
 });
 

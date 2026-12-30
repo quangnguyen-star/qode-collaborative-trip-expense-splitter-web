@@ -6,6 +6,7 @@ import express from "express";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 import pinoHttp from "pino-http";
+import { errorHandler } from "./errors";
 import { activityRouter } from "./activity";
 import { expensesRouter } from "./expenses";
 import { receiptRouter } from "./expenses/receipt";
@@ -60,6 +61,8 @@ export function createApp() {
       res.sendFile(path.join(clientDist, "index.html"));
     });
   }
+
+  app.use(errorHandler);
 
   return app;
 }
