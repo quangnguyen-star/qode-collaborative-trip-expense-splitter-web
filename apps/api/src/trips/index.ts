@@ -9,6 +9,7 @@ import {
 import { db, expenses, members, trips } from "@scaffold/db";
 import { and, count, eq, inArray, isNull } from "drizzle-orm";
 import { Router, type Request, type Response } from "express";
+import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { recordActivity } from "../activity/record";
 import {
@@ -61,7 +62,18 @@ const badRequest = (res: Response, issues: unknown) =>
 
 export const tripsRouter = Router();
 
-tripsRouter.post("/trips", async (req: Request, res: Response) => {
+// Creating a trip is open on purpose: a first-time visitor creates one and becomes its owner,
+// signed in by the session cookie this handler sets. Input is bounded by CreateTripRequestSchema;
+// this stricter limiter stops one client from bulk-creating trips.
+export const createTripLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  skip: () => process.env.SCAN_TEST_FLAWS === "1",
+});
+
+tripsRouter.post("/trips", createTripLimiter, async (req: Request, res: Response) => {
   const parsed = CreateTripRequestSchema.safeParse(req.body);
   if (!parsed.success) return badRequest(res, parsed.error.issues);
   const { name, currency, ownerName } = parsed.data;
