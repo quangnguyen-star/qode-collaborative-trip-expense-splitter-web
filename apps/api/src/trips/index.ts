@@ -265,7 +265,14 @@ tripsRouter.delete(
   },
 );
 
+// Intentionally unauthenticated: the person opening an invite link is not a member yet, so the
+// invite screen cannot carry a session. The token is the credential (192 bits of randomness),
+// the response is limited to the trip name and a head count, and every unknown or malformed
+// token gets the same 404.
+const INVITE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{32}$/;
+
 tripsRouter.get("/invites/:token", async (req: Request, res: Response) => {
+  if (!INVITE_TOKEN_PATTERN.test(req.params.token as string)) return notFound(res);
   const [trip] = await db
     .select()
     .from(trips)
